@@ -1,0 +1,426 @@
+"""核心逻辑自检：python tests\\test_core.py
+
+覆盖：分词往返、段落占位符、属性翻译、pre 保护、hhc 目录、编码回退、
+提示词解析、术语表、缓存、hhp 生成。
+"""
+
+import os
+import re
+import sys
+import tempfile
+import threading
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from chm_translator import textproc
+from chm_translator.cache import TranslationCache, make_key
+from chm_translator.config import Settings
+from chm_translator.pipeline import Pipeline
+from chm_translator.engines.base import (
+    BaseEngine,
+    parse_numbered,
+    placeholder_ok,
+    swap_placeholders,
+    unswap_placeholders,
+)
+from chm_translator.glossary import Glossary, load_glossary
+from chm_translator import chm_ops
+from chm_translator.langs import code_from_label, combo_labels, hhp_language
+
+
+class TokenizeTests(unittest.TestCase):
+    def test_roundtrip(self):
+        html = '<html><head><title>T</title></head><body><p class="a">Hello</p><!-- c --></body></html>'
+        tokens = textproc.tokenize(html)
+        self.assertEqual("".join(t.raw for t in tokens), html)
+
+    def test_attr_with_gt_inside(self):
+        html = '<img alt="a > b" src="x.png">'
+        tokens = textproc.tokenize(html)
+        self.assertEqual("".join(t.raw for t in tokens), html)
+        self.assertEqual(tokens[0].name, "img")
+
+
+class UnitTests(unittest.TestCase):
+    def test_paragraph_placeholders(self):
+        html = "<p>Hello <b>world</b>!</p>"
+        tokens = textproc.tokenize(html)
+        units = textproc.build_units(tokens)
+        paras = [u for u in units if u.kind == "para"]
+        self.assertEqual(len(paras), 1)
+        self.assertEqual(paras[0].source, "Hello {{1}}world{{2}}!")
+
+        translated = "您好 {{1}}世界{{2}}！"
+        out, failed = textproc.render(tokens, units, [translated])
+        self.assertEqual(out, "<p>您好 <b>世界</b>！</p>")
+        self.assertEqual(failed, 0)
+
+    def test_placeholder_mismatch_falls_back(self):
+        html = "<p>Hello <b>world</b>!</p>"
+        tokens = textproc.tokenize(html)
+        units = textproc.build_units(tokens)
+        out, failed = textproc.render(tokens, units, ["您好世界！"])
+        self.assertEqual(out, html)
+        self.assertEqual(failed, 1)
+
+    def test_pre_protected(self):
+        html = "<pre>keep <b>this</b></pre><p>translate me</p>"
+        tokens = textproc.tokenize(html)
+        units = textproc.build_units(tokens)
+        sources = [u.source for u in units]
+        self.assertFalse(any("keep" in s for s in sources))
+        self.assertIn("translate me", sources)
+
+    def test_attribute_translation(self):
+        html = '<img alt="Logo here" src="logo.png">'
+        tokens = textproc.tokenize(html)
+        units = textproc.build_units(tokens)
+        attrs = [u for u in units if u.kind == "attr"]
+        self.assertEqual(len(attrs), 1)
+        self.assertEqual(attrs[0].source, "Logo here")
+        out, failed = textproc.render(tokens, units, ["站点徽标"])
+        self.assertEqual(out, '<img alt="站点徽标" src="logo.png">')
+        self.assertEqual(failed, 0)
+
+    def test_entities_decoded(self):
+        html = "<p>Tom &amp; Jerry &lt;3</p>"
+        tokens = textproc.tokenize(html)
+        units = textproc.build_units(tokens)
+        self.assertEqual(units[0].source, "Tom & Jerry <3")
+        out, _ = textproc.render(tokens, units, ["汤姆 & 杰瑞 <3"])
+        self.assertIn("汤姆 &amp; 杰瑞 &lt;3", out)
+
+    def test_skip_already_target(self):
+        self.assertTrue(textproc.looks_already_target("这是一个中文段落", "zh-CN"))
+        self.assertFalse(textproc.looks_already_target("This is English", "zh-CN"))
+
+
+class TocTests(unittest.TestCase):
+    def test_param_units(self):
+        hhc = (
+            '<LI><OBJECT type="text/sitemap">\n'
+            '<param name="Name" value="Getting started">\n'
+            '<param name="Local" value="start.html">\n'
+            "</OBJECT>"
+        )
+        units = textproc.extract_param_units(hhc)
+        self.assertEqual(len(units), 1)
+        self.assertEqual(units[0].source, "Getting started")
+        new, failed = textproc.render_params(hhc, units, ["快速开始"])
+        self.assertIn('value="快速开始"', new)
+        self.assertIn('value="start.html"', new)
+        self.assertEqual(failed, 0)
+
+
+class ParseTests(unittest.TestCase):
+    def test_numbered(self):
+        raw = "【1】你好\n【2】世界"
+        self.assertEqual(parse_numbered(raw, 2), ["你好", "世界"])
+    def test_numbered_with_code_fence(self):
+        raw = "```\n【1】你好\n【2】世界\n```"
+        self.assertEqual(parse_numbered(raw, 2), ["你好", "世界"])
+
+    def test_json_fallback(self):
+        raw = '["你好", "世界"]'
+        self.assertEqual(parse_numbered(raw, 2), ["你好", "世界"])
+
+    def test_json_dict_fallback(self):
+        raw = '{"1": "你好", "2": "世界"}'
+        self.assertEqual(parse_numbered(raw, 2), ["你好", "世界"])
+
+    def test_line_number_fallback(self):
+        raw = "1. 你好\n2. 世界"
+        self.assertEqual(parse_numbered(raw, 2), ["你好", "世界"])
+
+
+class PlaceholderRetryTests(unittest.TestCase):
+    """纯 MT 模型丢 {{n}} 时，自动用 [n]/圈码重试并还原。"""
+
+    class DropCurlyEngine(BaseEngine):
+        """模拟 translategemma：丢弃 {{n}}，但保留 [n] 与 ①②。"""
+
+        label = "fake"
+
+        def __init__(self):
+            super().__init__({})
+            self.calls = 0
+
+        def _chat(self, system, user):
+            self.calls += 1
+            out = []
+            for line in user.splitlines():
+                m = re.match(r"^【(\d+)】(.*)$", line)
+                if m:
+                    text = re.sub(r"\{\{\d+\}\}", "", m.group(2))
+                    out.append(f"【{m.group(1)}】译：{text}")
+            return "\n".join(out)
+
+    class LoseAllEngine(BaseEngine):
+        label = "fake2"
+
+        def __init__(self):
+            super().__init__({})
+            self.calls = 0
+
+        def _chat(self, system, user):
+            self.calls += 1
+            return "【1】完全丢掉标记的译文"
+
+    def test_swap_helpers(self):
+        swapped, style = swap_placeholders("Click {{1}}OK{{2}}.")
+        self.assertEqual(style, "square")
+        self.assertEqual(swapped, "Click [1]OK[2].")
+        self.assertEqual(unswap_placeholders(swapped, style), "Click {{1}}OK{{2}}.")
+        swapped, style = swap_placeholders("See [1] for {{1}}x{{2}}.")
+        self.assertEqual(style, "circled")
+        self.assertEqual(unswap_placeholders(swapped, style), "See [1] for {{1}}x{{2}}.")
+
+    def test_placeholder_ok(self):
+        self.assertTrue(placeholder_ok("Click {{1}}OK{{2}}.", "点击 {{2}}确定{{1}}。"))
+        self.assertFalse(placeholder_ok("Click {{1}}OK{{2}}.", "点击确定。"))
+        self.assertFalse(placeholder_ok("Click {{1}}OK{{2}}.", "点击 {{1}}确定。"))
+        self.assertTrue(placeholder_ok("Plain text.", "纯文本。"))
+
+    def test_retry_recovers_square(self):
+        eng = self.DropCurlyEngine()
+        values = eng.translate_batch(["Click {{1}}OK{{2}} to apply."], "简体中文")
+        self.assertIn("{{1}}", values[0])
+        self.assertIn("{{2}}", values[0])
+        self.assertEqual(eng.calls, 2)
+
+    def test_no_retry_when_ok(self):
+        class GoodEngine(BaseEngine):
+            label = "good"
+
+            def __init__(self):
+                super().__init__({})
+                self.calls = 0
+
+            def _chat(self, system, user):
+                self.calls += 1
+                return "【1】点击 {{1}}确定{{2}}。"
+
+        eng = GoodEngine()
+        values = eng.translate_batch(["Click {{1}}OK{{2}}."], "简体中文")
+        self.assertEqual(values[0], "点击 {{1}}确定{{2}}。")
+        self.assertEqual(eng.calls, 1)
+
+    def test_retry_gives_up_keeps_first(self):
+        eng = self.LoseAllEngine()
+        values = eng.translate_batch(["Click {{1}}OK{{2}}."], "简体中文")
+        self.assertFalse(placeholder_ok("Click {{1}}OK{{2}}.", values[0]))
+        self.assertGreaterEqual(eng.calls, 2)
+
+
+class GlossaryTests(unittest.TestCase):
+    def test_load_and_exact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "g.csv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("# 注释\ntag\t标签\nchannel => 通道\n")
+            table = load_glossary(path)
+            self.assertEqual(table["tag"], "标签")
+            self.assertEqual(table["channel"], "通道")
+            g = Glossary(table)
+            self.assertEqual(g.fast_lookup("  TAG "), "标签")
+            self.assertTrue(g.hash())
+
+    def test_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = TranslationCache(os.path.join(tmp, "c.db"))
+            key = make_key("ollama:m", "zh-CN", "none", "hello")
+            self.assertIsNone(cache.get(key))
+            cache.put(key, "你好")
+            cache.commit()
+            self.assertEqual(cache.get(key), "你好")
+            cache.close()
+
+
+class HhpTests(unittest.TestCase):
+    def test_generate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "index.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>t</title></html>")
+            hhc = os.path.join(tmp, "toc.hhc")
+            with open(hhc, "w", encoding="utf-8") as f:
+                f.write(
+                    '<OBJECT type="text/sitemap"><param name="Name" value="Home">'
+                    '<param name="Local" value="index.html"></OBJECT>'
+                )
+            hhp = chm_ops.generate_hhp(tmp, "测试帮助", "zh-CN")
+            data = open(hhp, "rb").read()
+            self.assertTrue(data)
+            decoded = None
+            for enc in ("mbcs", "utf-8"):
+                try:
+                    decoded = data.decode(enc)
+                    break
+                except (UnicodeDecodeError, LookupError):
+                    continue
+            self.assertIn("Default topic=index.html", decoded)
+            self.assertIn("[FILES]", decoded)
+            self.assertIn("Language=0x804", decoded)
+
+    def test_lang_helpers(self):
+        self.assertEqual(hhp_language("zh-CN")[0], "0x804")
+        label = combo_labels()[0]
+        self.assertEqual(code_from_label(label), "zh-CN")
+
+
+class CharsetTests(unittest.TestCase):
+    def test_gbk(self):
+        raw = '<html><head><meta http-equiv="Content-Type" content="text/html; charset=gb2312"></head><body>中文</body></html>'
+        data = raw.encode("gbk")
+        text, codec = textproc.decode_html(data)
+        self.assertIn("中文", text)
+        self.assertEqual(codec, "gb18030")
+
+    def test_encode_fallback_utf8(self):
+        text = '<html><head><meta charset="iso-8859-1"></head><body>中文</body></html>'
+        out, codec = textproc.encode_html(text, "iso-8859-1")
+        self.assertEqual(codec, "utf-8")
+        self.assertIn('charset="utf-8"', out.decode("utf-8"))
+
+    def test_utf16_bom_decode(self):
+        raw = '<html><body>目录</body></html>'
+        data = raw.encode("utf-16")
+        text, codec = textproc.decode_html(data)
+        self.assertIn("目录", text)
+        self.assertEqual(codec, "utf-16")
+
+    def test_toc_encode_prefers_gbk(self):
+        # 英文 CHM 的 hhc 是纯 ASCII；翻译成中文后必须写成 GBK，
+        # 否则 hhc.exe 按 ANSI 解析会得到乱码目录
+        toc = '<param name="Name" value="快速开始">'
+        out, codec = textproc.encode_toc(toc, "utf-8")
+        self.assertIn(codec, ("mbcs", "gb18030"))
+        self.assertIn("快速开始", out.decode("gb18030"))
+        self.assertNotEqual(out, toc.encode("utf-8"))
+
+    def test_toc_keeps_original_gbk(self):
+        toc = '<param name="Name" value="快速开始">'
+        out, codec = textproc.encode_toc(toc, "gb18030")
+        self.assertEqual(codec, "gb18030")
+        self.assertIn("快速开始", out.decode("gb18030"))
+
+    def test_toc_ascii_unchanged(self):
+        toc = '<param name="Name" value="Home">'
+        out, _ = textproc.encode_toc(toc, "utf-8")
+        self.assertEqual(out, toc.encode("ascii"))
+
+
+class PipelineTranslateTests(unittest.TestCase):
+    """全局去重批量翻译：装批、并行、缓存/术语直取与失败归类。"""
+
+    class FakeEngine:
+        # 线程安全的假引擎：记录每次收到的批，按“译:”前缀返回译文
+        label = "fake"
+
+        def __init__(self):
+            self.calls = []
+            self.lock = threading.Lock()
+
+        def engine_id(self):
+            return "fake:test"
+
+        def translate_batch(self, texts, target_name, glossary_block=""):
+            with self.lock:
+                self.calls.append(list(texts))
+            return ["译 " + t for t in texts]
+
+    def _make_pipe(self, **overrides):
+        data = {
+            "target_lang": "zh-CN",
+            "batch_chars": 2000,
+            "use_cache": False,
+            "translate_attrs": True,
+            "glossary_path": "",
+            "parallel_workers": 3,
+            "engine": "fake",
+        }
+        data.update(overrides)
+        pipe = Pipeline(
+            Settings(data), None, None, threading.Event()
+        )
+        pipe.engine = self.FakeEngine()
+        return pipe
+
+    def test_plan_batches_respects_budget_and_order(self):
+        from chm_translator.pipeline import Pipeline as P
+
+        sources = ["a" * 60, "b" * 60, "c" * 60, "d" * 60]
+        batches = P._plan_batches(sources, 100)
+        self.assertEqual([len(b) for b in batches], [1, 1, 1, 1])
+        flat = [s for b in batches for s in b]
+        self.assertEqual(flat, sources)  # 顺序不变
+        batches2 = P._plan_batches(["x" * 30, "y" * 30, "z" * 30], 100)
+        self.assertEqual(len(batches2), 1)  # 能装下就不拆批
+
+    def test_parallel_unique_translation(self):
+        # 每条 >400 字符（管线批预算下限）→ 每条独立成批、多线程执行
+        pipe = self._make_pipe(batch_chars=800)
+        sources = ["Item number %d " % i + "x" * 460 for i in range(6)]
+        resolved, failed, hits, batches = pipe._translate_unique(sources)
+        self.assertEqual(len(batches), 6)
+        self.assertFalse(failed)
+        self.assertFalse(hits)
+        for src in sources:
+            self.assertEqual(resolved[src], "译 " + src)
+        # 每条原文恰好提交一次（批内的单段补译不应触发）
+        sent = [t for call in pipe.engine.calls for t in call]
+        self.assertEqual(sorted(sent), sorted(sources))
+
+    def test_cache_glossary_skip_paths(self):
+        tmp = tempfile.NamedTemporaryFile(suffix=".sqlite3", delete=False)
+        tmp.close()
+        cache = TranslationCache(tmp.name)
+        try:
+            key = make_key("fake:test", "zh-CN", "none", "Cached English text")
+            cache.put(key, "缓存译文")
+            cache.commit()
+
+            pipe = self._make_pipe()
+            pipe.cache = cache
+            resolved, failed, hits, batches = pipe._translate_unique(
+                [
+                    "12345",                # 无字母：不送翻译
+                    "已经是中文了",          # 已是目标语言：不送翻译
+                    "Cached English text",  # 缓存命中
+                    "Fresh English text",   # 需新译
+                ]
+            )
+            self.assertEqual(resolved["Cached English text"], "缓存译文")
+            self.assertIn("Cached English text", hits)
+            self.assertEqual(resolved["Fresh English text"], "译 Fresh English text")
+            self.assertNotIn("12345", resolved)
+            self.assertNotIn("已经是中文了", resolved)
+            self.assertEqual(len(batches), 1)
+            sent = [t for call in pipe.engine.calls for t in call]
+            self.assertEqual(sent, ["Fresh English text"])
+        finally:
+            cache.close()
+            os.unlink(tmp.name)
+
+    def test_all_cached_means_no_batches(self):
+        tmp = tempfile.NamedTemporaryFile(suffix=".sqlite3", delete=False)
+        tmp.close()
+        cache = TranslationCache(tmp.name)
+        try:
+            src = "Everything cached already"
+            cache.put(make_key("fake:test", "zh-CN", "none", src), "全缓存")
+            cache.commit()
+            pipe = self._make_pipe()
+            pipe.cache = cache
+            resolved, _failed, hits, batches = pipe._translate_unique([src])
+            self.assertEqual(batches, [])  # 无待译批次
+            self.assertEqual(resolved[src], "全缓存")
+            self.assertEqual(hits, {src})
+            self.assertEqual(pipe.engine.calls, [])
+        finally:
+            cache.close()
+            os.unlink(tmp.name)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

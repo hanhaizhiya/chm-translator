@@ -1,0 +1,7 @@
+* text=auto
+# 启动.bat 为 GBK 编码 + CRLF，按二进制保留原始字节，避免换行/编码被改写
+*.bat -text
+# CHM 相关二进制
+*.chm binary
+*.dll binary
+*.exe binary

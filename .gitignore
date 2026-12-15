@@ -1,0 +1,17 @@
+# 运行时产物
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+
+# 运行配置与翻译缓存（首次运行自动生成；config.json 可能含 API Key，勿提交）
+config.json
+translation_cache.sqlite3
+
+# 构建与发布产物（打包版 zip 走 Release 附件，不进仓库）
+dist/
+release/
+
+# 本地样例文档与译文（第三方 CHM 及翻译输出）
+Help_chm/
+Help_chm_翻译输出/

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="HtmlHelp.Portable.Fts" version="1.0.0.0" processorArchitecture="x86"/>
+  <file name="itcc.dll">
+    <comClass clsid="{4662DAA2-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAA3-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAA4-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{8FA0D5A9-DEDF-11D0-9A61-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{8FA0D5AA-DEDF-11D0-9A61-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{8FA0D5AB-DEDF-11D0-9A61-00C04FB68BF7}" threadingModel="Both"/>
+  </file>
+  <file name="itircl.dll">
+    <comClass clsid="{4662DAA5-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Apartment"/>
+    <comClass clsid="{4662DAA6-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAA7-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAA8-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAA9-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAAA-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAAB-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAAC-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAAD-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAAE-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAAF-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{4662DAB0-D393-11D0-9A56-00C04FB68BF7}" threadingModel="Both"/>
+    <comClass clsid="{8FA0D5A8-DEDF-11D0-9A61-00C04FB68BF7}" threadingModel="Both"/>
+  </file>
+</assembly>

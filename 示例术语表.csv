@@ -1,0 +1,8 @@
+# 每行“原文 分隔符 译文”，分隔符可以是 Tab、=>、|、逗号；# 开头为注释
+# 术语表中的词在任何上下文中都会优先采用固定译法
+Kepware	Kepware
+OPC UA	OPC UA
+tag	标签
+channel	通道
+device	设备
+poll rate	轮询频率
