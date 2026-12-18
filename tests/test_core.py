@@ -17,6 +17,7 @@ from chm_translator import textproc
 from chm_translator.cache import TranslationCache, make_key
 from chm_translator.config import Settings
 from chm_translator.pipeline import Pipeline
+from chm_translator import pipeline as pipeline_mod
 from chm_translator.engines.base import (
     BaseEngine,
     parse_numbered,
@@ -238,34 +239,208 @@ class GlossaryTests(unittest.TestCase):
 
 
 class HhpTests(unittest.TestCase):
+    @staticmethod
+    def _decode(data):
+        for enc in ("mbcs", "utf-8"):
+            try:
+                return data.decode(enc)
+            except (UnicodeDecodeError, LookupError):
+                continue
+        return data.decode("utf-8", "replace")
+
+    @staticmethod
+    def _read(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def _make_project(self, tmp):
+        with open(os.path.join(tmp, "index.html"), "w", encoding="utf-8") as f:
+            f.write("<html><title>t</title></html>")
+        hhc = os.path.join(tmp, "toc.hhc")
+        with open(hhc, "w", encoding="utf-8") as f:
+            f.write(
+                '<OBJECT type="text/sitemap"><param name="Name" value="Home">'
+                '<param name="Local" value="index.html"></OBJECT>'
+            )
+
     def test_generate(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with open(os.path.join(tmp, "index.html"), "w", encoding="utf-8") as f:
-                f.write("<html><title>t</title></html>")
-            hhc = os.path.join(tmp, "toc.hhc")
-            with open(hhc, "w", encoding="utf-8") as f:
-                f.write(
-                    '<OBJECT type="text/sitemap"><param name="Name" value="Home">'
-                    '<param name="Local" value="index.html"></OBJECT>'
-                )
+            self._make_project(tmp)
             hhp = chm_ops.generate_hhp(tmp, "测试帮助", "zh-CN")
-            data = open(hhp, "rb").read()
+            data = self._read(hhp)
             self.assertTrue(data)
-            decoded = None
-            for enc in ("mbcs", "utf-8"):
-                try:
-                    decoded = data.decode(enc)
-                    break
-                except (UnicodeDecodeError, LookupError):
-                    continue
+            decoded = self._decode(data)
             self.assertIn("Default topic=index.html", decoded)
             self.assertIn("[FILES]", decoded)
             self.assertIn("Language=0x804", decoded)
+
+    def test_generate_default_embedded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_project(tmp)
+            # 默认嵌入模式：即使传入 merge_files 也不应输出原生合并段
+            hhp = chm_ops.generate_hhp(
+                tmp, "测试帮助", "zh-CN", merge_files=["child1.chm"]
+            )
+            decoded = self._decode(self._read(hhp))
+            self.assertIn("Full-text search=No", decoded)
+            self.assertNotIn("[MERGE FILES]", decoded)
+            self.assertNotIn("child1.chm", decoded)
+
+    def test_generate_native_fulltext_and_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_project(tmp)
+            hhp = chm_ops.generate_hhp(
+                tmp,
+                "测试帮助",
+                "zh-CN",
+                fulltext=True,
+                merge_files=[
+                    "child1.chm",
+                    "child2.chm",
+                    "out.chm",
+                    "bad.txt",
+                    "../evil.chm",
+                    "CHILD1.chm",
+                ],
+            )
+            decoded = self._decode(self._read(hhp))
+            self.assertIn("Full-text search=Yes", decoded)
+            self.assertIn("[MERGE FILES]", decoded)
+            before, after = decoded.split("[MERGE FILES]", 1)
+            files_part = before.split("[FILES]", 1)[1]
+            self.assertNotIn(".chm", files_part)  # 关联 CHM 不进 [FILES]
+            names = [ln.strip() for ln in after.splitlines() if ln.strip()]
+            self.assertEqual(names, ["child1.chm", "child2.chm"])
 
     def test_lang_helpers(self):
         self.assertEqual(hhp_language("zh-CN")[0], "0x804")
         label = combo_labels()[0]
         self.assertEqual(code_from_label(label), "zh-CN")
+
+
+class NativeSearchTests(unittest.TestCase):
+    def test_status_shape(self):
+        ok, detail = chm_ops.native_search_status()
+        self.assertIsInstance(ok, bool)
+        self.assertTrue(detail)
+
+    @staticmethod
+    def _mini_chm(index_len):
+        import struct
+
+        def encint(v):
+            # CHM 目录条目整数：base-128 大端变长编码
+            parts = [v & 0x7F]
+            v >>= 7
+            while v:
+                parts.append((v & 0x7F) | 0x80)
+                v >>= 7
+            return bytes(reversed(parts))
+
+        block_len = 0x1000
+        itp_off = 0x60
+        itp_hdr_len = 0x54
+        itp = b"ITSP" + struct.pack("<IIII", 1, itp_hdr_len, 0, block_len)
+        itp = itp.ljust(itp_hdr_len, b"\x00")
+        entries = (
+            encint(11) + b"/$FIftiMain" + encint(1) + encint(0) + encint(index_len)
+        )
+        pmgl = bytearray(block_len)
+        pmgl[:4] = b"PMGL"
+        used = 20 + len(entries)
+        struct.pack_into("<I", pmgl, 4, block_len - used)
+        pmgl[8:20] = b"\x00" * 4 + b"\xff" * 8
+        pmgl[20:used] = entries
+        content_off = itp_off + itp_hdr_len + block_len
+        header = bytearray(0x60)
+        header[:4] = b"ITSF"
+        struct.pack_into("<Q", header, 0x48, itp_off)  # ITSP 目录偏移
+        struct.pack_into("<Q", header, 0x50, itp_hdr_len + block_len)
+        struct.pack_into("<Q", header, 0x58, content_off)
+        return bytes(header) + itp + bytes(pmgl)
+
+    def test_fulltext_index_detection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            full = os.path.join(tmp, "full.chm")
+            with open(full, "wb") as f:
+                f.write(self._mini_chm(5128))
+            self.assertTrue(chm_ops.chm_has_fulltext_index(full))
+
+            # Full-text search=No 时 /$FIftiMain 条目长度为 0，必须判为无索引
+            empty = os.path.join(tmp, "empty.chm")
+            with open(empty, "wb") as f:
+                f.write(self._mini_chm(0))
+            self.assertFalse(chm_ops.chm_has_fulltext_index(empty))
+
+            bad = os.path.join(tmp, "bad.chm")
+            with open(bad, "wb") as f:
+                f.write(b"not a chm")
+            self.assertFalse(chm_ops.chm_has_fulltext_index(bad))
+
+
+class SearchModeTests(unittest.TestCase):
+    def setUp(self):
+        self._orig_win = chm_ops.IS_WIN
+        self._orig_status = chm_ops.native_search_status
+
+    def tearDown(self):
+        chm_ops.IS_WIN = self._orig_win
+        chm_ops.native_search_status = self._orig_status
+
+    def test_embedded_by_default(self):
+        self.assertEqual(Settings({})["search_mode"], "embedded")
+        self.assertEqual(
+            pipeline_mod.resolve_search_mode(Settings({}), "hhc"), ("embedded", "")
+        )
+
+    def test_native_available(self):
+        chm_ops.IS_WIN = True
+        chm_ops.native_search_status = lambda: (True, "ok")
+        self.assertEqual(
+            pipeline_mod.resolve_search_mode(
+                Settings({"search_mode": "native"}), "hhc"
+            ),
+            ("native", ""),
+        )
+
+    def test_fallback_non_windows(self):
+        chm_ops.IS_WIN = False
+        mode, note = pipeline_mod.resolve_search_mode(
+            Settings({"search_mode": "native"}), "hhc"
+        )
+        self.assertEqual(mode, "embedded")
+        self.assertIn("Windows", note)
+
+    def test_fallback_non_hhc(self):
+        chm_ops.IS_WIN = True
+        chm_ops.native_search_status = lambda: (True, "ok")
+        for kind in ("chmcmd", None):
+            mode, note = pipeline_mod.resolve_search_mode(
+                Settings({"search_mode": "native"}), kind
+            )
+            self.assertEqual(mode, "embedded")
+            self.assertIn("hhc", note)
+
+    def test_fallback_missing_itir(self):
+        chm_ops.IS_WIN = True
+        chm_ops.native_search_status = lambda: (False, "未注册 32 位 ITIR 组件")
+        mode, note = pipeline_mod.resolve_search_mode(
+            Settings({"search_mode": "native"}), "hhc"
+        )
+        self.assertEqual(mode, "embedded")
+        self.assertIn("未注册 32 位 ITIR 组件", note)
+
+    def test_group_search_merges(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d1 = os.path.join(tmp, "a")
+            d2 = os.path.join(tmp, "b")
+            x = os.path.join(d1, "x_zh-CN.chm")
+            y = os.path.join(d1, "y_zh-CN.chm")
+            z = os.path.join(d2, "z_zh-CN.chm")
+            groups = pipeline_mod.group_search_merges([x, y, z])
+            self.assertEqual(groups[x], ["y_zh-CN.chm"])
+            self.assertEqual(groups[y], ["x_zh-CN.chm"])
+            self.assertEqual(groups[z], [])
 
 
 class CharsetTests(unittest.TestCase):

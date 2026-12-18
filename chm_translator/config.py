@@ -32,6 +32,9 @@ DEFAULTS = {
     "use_cache": True,
     "translate_attrs": True,
     "compiler_path": "",
+    # 搜索模式：embedded=纯前端嵌入搜索页（默认，跨平台零依赖）；
+    # native=Windows 原生全文搜索（需 32 位 ITIR/ITCC，同目录多 CHM 可联合搜索）
+    "search_mode": "embedded",
     # 翻译并发路数：0=自动（本地 Ollama 2 路，在线 API 4 路），可设 1..16
     "parallel_workers": 0,
 }

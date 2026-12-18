@@ -19,7 +19,7 @@ from .config import Settings
 from .engines import create_engine
 from .engines.base import Cancelled, http_json
 from .langs import LANGUAGES, code_from_label, combo_labels
-from .pipeline import Pipeline
+from .pipeline import Pipeline, group_search_merges
 
 # 常见 OpenAI 兼容模型的预设：仅作下拉建议，Combobox 可编辑，支持手输任意模型名
 OPENAI_MODEL_PRESETS = [
@@ -213,6 +213,23 @@ class App(tk.Tk):
             row=2, column=2, pady=(4, 0)
         )
 
+        search_row = ttk.Frame(adv)
+        search_row.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Label(search_row, text="搜索模式：").pack(side="left")
+        self.search_mode_var = tk.StringVar(value="embedded")
+        ttk.Radiobutton(
+            search_row,
+            text="嵌入搜索页（纯前端，跨平台零依赖）",
+            value="embedded",
+            variable=self.search_mode_var,
+        ).pack(side="left", padx=(4, 14))
+        ttk.Radiobutton(
+            search_row,
+            text="原生全文搜索（Windows，关联 CHM 可联合搜索）",
+            value="native",
+            variable=self.search_mode_var,
+        ).pack(side="left")
+
         # 操作行：开始/取消互斥可用（_set_running 控制），打开输出目录依赖 last_output；
         # 状态文字放右侧，与进度条形成「数字 + 条」的双反馈
         actions = ttk.Frame(root)
@@ -264,6 +281,7 @@ class App(tk.Tk):
         self.translate_attrs_var.set(bool(s["translate_attrs"]))
         self.batch_var.set(str(s["batch_chars"]))
         self.compiler_var.set(s.get("compiler_path", ""))
+        self.search_mode_var.set(s.get("search_mode", "embedded") or "embedded")
         for code, label, _, _ in LANGUAGES:
             if code == s["target_lang"]:
                 self.lang_var.set(f"{label} ({code})")
@@ -294,6 +312,7 @@ class App(tk.Tk):
         s["use_cache"] = bool(self.use_cache_var.get())
         s["translate_attrs"] = bool(self.translate_attrs_var.get())
         s["compiler_path"] = self.compiler_var.get().strip()
+        s["search_mode"] = self.search_mode_var.get() or "embedded"
 
     # ------------------------------------------------------------ 交互
 
@@ -432,6 +451,8 @@ class App(tk.Tk):
             parts.append(f"CHM 编译器：{os.path.basename(compiler)}")
         else:
             parts.append("CHM 编译器：未找到（翻译完成后将保留源目录，可稍后手动打包）")
+        native_ok, _native_detail = chm_ops.native_search_status()
+        parts.append(f"原生全文搜索：{'可用' if native_ok else '不可用（将回退嵌入搜索页）'}")
         self.events.put(("tools", "    |    ".join(parts)))
 
     def _fetch_models(self, manual=False):
@@ -557,6 +578,21 @@ class App(tk.Tk):
         if self.settings["engine"] == "openai" and not self.settings["openai"]["api_key"]:
             messagebox.showwarning("提示", "在线引擎需要填写 API Key。")
             return False
+        if self.settings.get("search_mode") == "native":
+            ok, detail = chm_ops.native_search_status()
+            comp_kind, _compiler = chm_ops.find_compiler(
+                self.settings.get("compiler_path", "")
+            )
+            reason = ""
+            if not ok:
+                reason = detail
+            elif comp_kind != "hhc":
+                reason = "原生全文搜索需要 Windows 的 hhc.exe 编译器（当前编译器不可用或不是 hhc）。"
+            if reason and not messagebox.askyesno(
+                "原生搜索不可用",
+                f"{reason}\n\n本次将自动回退为嵌入搜索页（search.html），是否继续？",
+            ):
+                return False
         return True
 
     def _run_jobs(self, jobs, root):
@@ -577,6 +613,17 @@ class App(tk.Tk):
             else self.settings["openai"]["model"]
         )
         self.log(f"任务：{len(jobs)} 本 CHM，模型 {model}")
+        merges = group_search_merges([out for _src, out, _label in jobs])
+        if self.settings.get("search_mode") == "native":
+            out_dirs = {
+                os.path.normcase(os.path.dirname(os.path.abspath(out)))
+                for _src, out, _label in jobs
+            }
+            if len(out_dirs) > 1:
+                self.log(
+                    "提示：原生全文搜索的联合搜索仅在同一输出目录内生效，"
+                    "不同目录的 CHM 各自独立可搜，不会跨目录合并。"
+                )
         if root:
             self.log(f"输出根目录：{root}")
         threading.Thread(target=self._detect_tools, daemon=True).start()
@@ -593,7 +640,9 @@ class App(tk.Tk):
                         self.settings, self._post_log, self._post_progress, self.cancel
                     )
                     stem = os.path.splitext(os.path.basename(src))[0]
-                    stats = pipe.run(src, out, stem)
+                    stats = pipe.run(
+                        src, out, stem, merge_files=merges.get(out)
+                    )
                     results.append({"file": label, "output": out, "stats": stats, "error": None})
                 except Cancelled:
                     # pipeline 感知到取消标志主动抛出；记为「已取消」并终止后续
@@ -691,6 +740,15 @@ class App(tk.Tk):
                     )
                     for note in notes:
                         lines.append(f"\n提示：{note}")
+                    search_notes = sorted(
+                        {
+                            r["stats"].get("search_note")
+                            for r in compiled + retained
+                            if r["stats"].get("search_note")
+                        }
+                    )
+                    for note in search_notes:
+                        lines.append(f"\n搜索：{note}")
                     if root:
                         lines.append(f"\n输出目录：{root}")
                     summary = "\n".join(lines)

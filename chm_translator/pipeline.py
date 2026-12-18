@@ -31,6 +31,48 @@ TOC_EXTS = {".hhc", ".hhk"}
 MAX_WORKERS = 16
 
 
+def resolve_search_mode(settings, compiler_kind):
+    """决定本次实际使用的搜索模式，返回 (mode, note)。
+
+    mode 为 "native"（Windows 原生全文搜索）或 "embedded"（纯前端搜索页）。
+    note 为回退/提示说明，无回退时为空串。原生全文搜索需要同时满足：
+    Windows 平台、hhc.exe 编译器、32 位 ITIR/ITCC 已注册；任一不满足即
+    回退到嵌入搜索页，保证产物始终具备全文搜索能力。
+    """
+    if (settings.get("search_mode") or "embedded") != "native":
+        return "embedded", ""
+    if not chm_ops.IS_WIN:
+        return "embedded", "原生全文搜索仅支持 Windows，已回退为嵌入搜索页（search.html）。"
+    if compiler_kind != "hhc":
+        return "embedded", "原生全文搜索需要 Windows 的 hhc.exe 编译器，已回退为嵌入搜索页（search.html）。"
+    ok, detail = chm_ops.native_search_status()
+    if not ok:
+        return "embedded", f"原生全文搜索不可用（{detail}），已回退为嵌入搜索页（search.html）。"
+    return "native", ""
+
+
+def group_search_merges(outputs):
+    """按输出目录分组，返回 {输出路径: [同目录其它输出 CHM 文件名...]}。
+
+    [MERGE FILES] 只在同一目录内生效：同一输出目录下的一批 CHM 互相列入
+    合并清单实现联合搜索；不同目录之间无法合并，清单为空。
+    """
+    groups = {}
+    for out in outputs:
+        key = os.path.normcase(os.path.dirname(os.path.abspath(out)))
+        groups.setdefault(key, []).append(os.path.basename(out))
+    result = {}
+    for out in outputs:
+        key = os.path.normcase(os.path.dirname(os.path.abspath(out)))
+        base = os.path.basename(out)
+        result[out] = sorted(
+            name
+            for name in groups[key]
+            if os.path.normcase(name) != os.path.normcase(base)
+        )
+    return result
+
+
 class Pipeline:
     """两阶段翻译流水线。
 
@@ -272,10 +314,12 @@ class Pipeline:
 
     # ------------------------------------------------------------ 总流程
 
-    def run(self, chm_path, output_path, title=""):
-        """流水线主入口：解包 CHM → 解析 → 翻译 → 渲染 → 搜索页 → 编译。
+    def run(self, chm_path, output_path, title="", merge_files=None):
+        """流水线主入口：解包 CHM → 解析 → 翻译 → 渲染 → 搜索页/索引 → 编译。
 
-        返回 stats 字典：files/units/failed/hits/compiled/compile_note/workdir/output，
+        merge_files 为同目录其它输出 CHM 文件名列表，仅原生全文搜索模式用于
+        生成 [MERGE FILES] 联合搜索清单。返回 stats 字典：files/units/failed/
+        hits/compiled/compile_note/search_mode/search_note/workdir/output，
         供界面展示最终统计与产物位置。
         """
         if not os.path.isfile(chm_path):
@@ -338,6 +382,8 @@ class Pipeline:
             "hits": 0,
             "compiled": False,
             "compile_note": "",
+            "search_mode": "embedded",
+            "search_note": "",
             "workdir": work_dir,
             "output": output_path,
         }
@@ -417,17 +463,40 @@ class Pipeline:
 
             self._check_cancel()
             out_title = title.strip() or stem
-            # 生成纯前端搜索页（零注册表、零 ITIR 依赖）
-            search.generate_search_files(dst_dir, out_title, log=self.log)
-            # 把"全文搜索"入口注入 .hhc 目录——导航栏"搜索"标签依赖 ITIR
-            # 索引（绿色编译器下不可用），目录条目是唯一与引擎无关的入口
-            chm_ops.add_search_to_toc(dst_dir, log=self.log)
-            hhp = chm_ops.generate_hhp(
-                dst_dir, out_title, self.settings["target_lang"], log=self.log
-            )
             comp_kind, compiler = chm_ops.find_compiler(
                 self.settings.get("compiler_path", "")
             )
+            mode, search_note = resolve_search_mode(self.settings, comp_kind)
+            stats["search_mode"] = mode
+            stats["search_note"] = search_note
+            self.log(f"搜索模式：{'原生全文搜索' if mode == 'native' else '嵌入搜索页'}")
+            if search_note:
+                self.log(search_note)
+            if mode == "native":
+                # 原生全文搜索：不生成/注入 search.html，由 hhc 生成 /$FIftiMain 索引；
+                # 同目录关联输出 CHM 通过 [MERGE FILES] 互相联合搜索
+                peers = [os.path.basename(str(p)) for p in (merge_files or []) if p]
+                hhp = chm_ops.generate_hhp(
+                    dst_dir,
+                    out_title,
+                    self.settings["target_lang"],
+                    log=self.log,
+                    fulltext=True,
+                    merge_files=peers,
+                )
+                if peers:
+                    self.log(
+                        f"原生全文搜索：合并同目录 CHM {len(peers)} 本：{'、'.join(peers)}"
+                    )
+            else:
+                # 生成纯前端搜索页（零注册表、零 ITIR 依赖）
+                search.generate_search_files(dst_dir, out_title, log=self.log)
+                # 把"全文搜索"入口注入 .hhc 目录——导航栏"搜索"标签依赖 ITIR
+                # 索引（绿色编译器下不可用），目录条目是唯一与引擎无关的入口
+                chm_ops.add_search_to_toc(dst_dir, log=self.log)
+                hhp = chm_ops.generate_hhp(
+                    dst_dir, out_title, self.settings["target_lang"], log=self.log
+                )
             compiled_chm = None
             if compiler:
                 try:
@@ -436,6 +505,16 @@ class Pipeline:
                     )
                     if compile_hint:
                         stats["compile_note"] = compile_hint
+                    if mode == "native" and not chm_ops.chm_has_fulltext_index(
+                        compiled_chm
+                    ):
+                        warn = "原生全文搜索索引未在产物中检出（/$FIftiMain 为空），搜索页可能不可用。"
+                        stats["search_note"] = (
+                            f"{stats['search_note']}；{warn}"
+                            if stats["search_note"]
+                            else warn
+                        )
+                        self.log(warn)
                 except Exception as e:
                     # 编译失败不致命：译文目录仍然有效，用户可以手动编译
                     stats["compile_note"] = f"编译失败：{e}"

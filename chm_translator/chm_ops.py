@@ -264,6 +264,115 @@ def _find_first(dirpath, ext):
     return None
 
 
+# ---------------------------------------------------------------- 原生全文搜索
+
+def native_search_status():
+    """探测 Windows 原生全文搜索（ITIR 组件）是否可用，返回 (available, detail)。
+
+    只读注册表，不写入、不自动注册。hhc.exe 生成全文索引依赖 32 位 ITCC
+    （ProgID ITIR.FTIBuild*），因此只认 32 位注册表视图中的 InprocServer32，
+    并要求对应 DLL 文件真实存在。
+    """
+    if not IS_WIN:
+        return False, "仅 Windows 支持原生全文搜索"
+    try:
+        import winreg
+    except ImportError:
+        return False, "当前 Python 无法访问 Windows 注册表"
+
+    # 64 位 Python 必须显式指定 32 位视图；32 位系统无此标志则用默认视图
+    key32 = getattr(winreg, "KEY_WOW64_32KEY", 0)
+    access = winreg.KEY_READ | key32 if key32 else winreg.KEY_READ
+
+    def _read_default(subkey):
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CLASSES_ROOT, subkey, 0, access
+            ) as k:
+                value, _ = winreg.QueryValueEx(k, "")
+                return str(value or "").strip()
+        except OSError:
+            return ""
+
+    detail = "未注册 32 位 ITIR 组件（ITCC / itcc.dll）"
+    for progid in ("ITIR.FTIBuild.4", "ITIR.FTIBuild"):
+        clsid = _read_default(progid + "\\CLSID")
+        if not clsid:
+            continue
+        dll = _read_default("CLSID\\{}\\InprocServer32".format(clsid))
+        if not dll:
+            continue
+        dll = os.path.expandvars(dll.strip().strip('"'))
+        if dll and os.path.isfile(dll):
+            return True, f"ITCC 已注册（{dll}）"
+        detail = f"ITCC 注册指向的 DLL 不存在：{dll or '（空）'}"
+    return False, detail
+
+
+def chm_has_fulltext_index(chm_path):
+    """判断编译产物 CHM 是否真的带有非空的原生全文索引（/$FIftiMain）。
+
+    注意：hhc.exe 在 Full-text search=No 时也会在 CHM 目录里留下长度为 0 的
+    /$FIftiMain 条目，不能只按字节标记判断；这里解析 ITSF 目录的 PMGL 条目
+    读取长度。只读取目录区块，不加载整个文件。
+    """
+    import struct
+
+    def _encint(buf, pos):
+        value = 0
+        while pos < len(buf):
+            byte = buf[pos]
+            pos += 1
+            value = (value << 7) | (byte & 0x7F)
+            if not byte & 0x80:
+                return value, pos
+        raise ValueError("truncated encint")
+
+    try:
+        with open(chm_path, "rb") as f:
+            header = f.read(0x60)
+            if len(header) < 0x60 or header[:4] != b"ITSF":
+                return False
+            itp_off = struct.unpack_from("<Q", header, 0x48)[0]
+            content_off = struct.unpack_from("<Q", header, 0x58)[0]
+            f.seek(itp_off)
+            itp_head = f.read(0x20)
+            if len(itp_head) < 0x20 or itp_head[:4] != b"ITSP":
+                return False
+            itp_hdr_len = struct.unpack_from("<I", itp_head, 8)[0]
+            block_len = struct.unpack_from("<I", itp_head, 0x10)[0]
+            if itp_hdr_len < 20 or block_len <= 20:
+                return False
+            pos = itp_off + itp_hdr_len
+            end = content_off if content_off > pos else os.path.getsize(chm_path)
+            while pos + block_len <= end:
+                f.seek(pos)
+                block = f.read(block_len)
+                if len(block) < block_len:
+                    break
+                if block[:4] == b"PMGL":
+                    free_space = struct.unpack_from("<I", block, 4)[0]
+                    if free_space > block_len:
+                        return False
+                    entry_end = block_len - free_space
+                    p = 20  # PMGL 头部 20 字节后开始目录条目
+                    while p < entry_end:
+                        name_len, p = _encint(block, p)
+                        if name_len <= 0 or p + name_len > block_len:
+                            break
+                        name = block[p:p + name_len]
+                        p += name_len
+                        _section, p = _encint(block, p)
+                        _offset, p = _encint(block, p)
+                        length, p = _encint(block, p)
+                        if name == b"/$FIftiMain":
+                            return length > 0
+                pos += block_len
+    except (OSError, ValueError, struct.error):
+        return False
+    return False
+
+
 # 注入目录的搜索入口：.hhc 里没有 <UL> 时兜底用
 _SEARCH_TOC_ENTRY = (
     '<li><OBJECT type="text/sitemap">\n'
@@ -369,7 +478,9 @@ def _default_topic(dirpath, hhc, lower_map):
     return ""
 
 
-def generate_hhp(dirpath, title, lang_code, log=None):
+def generate_hhp(
+    dirpath, title, lang_code, log=None, fulltext=False, merge_files=None
+):
     """根据翻译目录生成 hhp 工程文件（CHM 内不含原始工程文件，必须重建）。
 
     hhp 由三个段组成：
@@ -377,8 +488,26 @@ def generate_hhp(dirpath, title, lang_code, log=None):
       [WINDOWS] 各窗口定义：每行一个窗口，含标题/目录/索引/默认页及窗口风格标志；
       [FILES]   需要打进 CHM 的文件清单（不含 .hhp/.hhc/.hhk/.chw/.chm，这些由
                 OPTIONS/WINDOWS 段引用而非作为普通文件打包）。
+
+    fulltext=True 时输出 Full-text search=Yes（由 Windows 原生 ITIR 生成全文索引）；
+    同时把 merge_files 中合法的同目录 .chm 文件名写入 [MERGE FILES] 段，实现
+    多个关联 CHM 的联合搜索。merge_files 仅接受纯文件名（拒绝路径分隔符），
+    并排除自身内部产物 out.chm 与重复项。
     """
     from .langs import hhp_language
+
+    merge_names = []
+    if fulltext and merge_files:
+        seen = set()
+        for raw in merge_files:
+            name = str(raw or "").strip().replace("\\", "/")
+            if not name or "/" in name or not name.lower().endswith(".chm"):
+                continue
+            # out.chm 是 hhc 的临时编译产物名，最终由调用方复制为实际输出名
+            if name.lower() == "out.chm" or name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            merge_names.append(name)
 
     rels = []
     for root, _dirs, files in os.walk(dirpath):
@@ -413,7 +542,7 @@ def generate_hhp(dirpath, title, lang_code, log=None):
         f"Default topic={default}",
         "Default Window=main",
         "Display compile progress=No",
-        "Full-text search=No",
+        "Full-text search=Yes" if fulltext else "Full-text search=No",
         f"Language={lang_id} {lang_name}",
         f"Title={title}",
         "",
@@ -429,6 +558,9 @@ def generate_hhp(dirpath, title, lang_code, log=None):
     )
     lines += ["", "[FILES]"]
     lines.extend(rels)
+    if merge_names:
+        lines += ["", "[MERGE FILES]"]
+        lines.extend(merge_names)
 
     content = "\r\n".join(lines) + "\r\n"
     data = None
@@ -462,8 +594,9 @@ def compile_chm(dirpath, hhp_path, compiler, log=None):
          Windows 上 hhc.exe 失败也常返回 0）；
       5. 成功后再解析输出：出现 warning/error 则把输出尾部写入日志供参考。
 
-    全文搜索由纯前端 JS 搜索页（search.html + search_index.js）提供，
-    无需 ITIR 组件或注册表操作。编译器仅负责打包 HTML 文件为 CHM。
+    全文搜索支持两种模式：嵌入搜索页（search.html + search_index.js，无需
+    ITIR 组件）或原生全文搜索（Full-text search=Yes，由 hhc 生成索引）。
+    编译器仅负责打包 HTML 文件为 CHM。
     """
     name = os.path.basename(compiler).lower()
     kind = "hhc" if name.startswith("hhc") else "chmcmd"
