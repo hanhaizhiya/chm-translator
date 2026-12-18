@@ -509,6 +509,41 @@ def decode_html(data):
     return data.decode("latin-1"), "latin-1"
 
 
+def decode_toc(data):
+    """解码 .hhc/.hhk 目录文件，返回 (文本, 实际使用的编码)。
+
+    不能像普通 HTML 那样盲信文件头的 meta charset：目录文件常残留
+    charset=iso-8859-1/ascii 的旧声明，但翻译后已按 GBK/ANSI 回写。
+    add_search_to_toc 等二次读取若按 iso-8859-1 解码，会把 GBK 中文
+    变成「½éÉÜ」再由 encode_toc 编码回去，形成双编码乱码。因此这里
+    优先用能识别中文的编码（UTF-8 → GB18030 → Big5 → 系统 ANSI），
+    单字节的 iso-8859-1/cp1252 只作最后兜底。
+    """
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return data.decode("utf-16"), "utf-16"
+        except UnicodeDecodeError:
+            pass
+    declared = sniff_charset(data)
+    declared = CODEC_FIX.get(declared, declared) if declared else ""
+    order = []
+    if declared and declared not in (
+        "iso-8859-1", "latin-1", "iso8859-1", "cp1252", "ascii", "us-ascii",
+    ):
+        order.append(declared)
+    order += ["utf-8-sig", "utf-8", "gb18030", "big5", "mbcs", "cp1252", "latin-1"]
+    seen = set()
+    for codec in order:
+        if codec in seen:
+            continue
+        seen.add(codec)
+        try:
+            return data.decode(codec), codec
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return data.decode("latin-1"), "latin-1"
+
+
 def encode_html(text, codec):
     """尽量保持原编码；译文超出编码范围时改用 UTF-8 并同步 meta。
 

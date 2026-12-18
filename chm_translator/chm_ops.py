@@ -283,8 +283,8 @@ def add_search_to_toc(dirpath, log=None):
 
     实现：找到第一个 .hhc（目录文件），解码后在首个 <UL> 后插入一条
     sitemap 顶级条目；无 <UL> 时在 </BODY> 前补一个完整列表。
-    重复注入幂等（已有 search.html 引用则跳过）；编码经 decode_html /
-    encode_toc 往返保持原编码（GBK）。
+    重复注入幂等（已有 search.html 引用则跳过）；编码经 decode_toc /
+    encode_toc 往返保持原编码（GBK），不会把已翻译的中文二次解码成乱码。
     """
     search_html = os.path.join(dirpath, "search.html")
     if not os.path.isfile(search_html):
@@ -296,7 +296,7 @@ def add_search_to_toc(dirpath, log=None):
         return False
     with open(hhc, "rb") as f:
         data = f.read()
-    text, codec = textproc.decode_html(data)
+    text, codec = textproc.decode_toc(data)
     if 'value="search.html"' in text or "value='search.html'" in text:
         return False  # 幂等：已有入口
     m = re.search(r"<ul\b[^>]*>", text, re.I)
@@ -339,7 +339,7 @@ def _default_topic(dirpath, hhc, lower_map):
         try:
             with open(hhc, "rb") as f:
                 data = f.read()
-            text, _ = textproc.decode_html(data)
+            text, _ = textproc.decode_toc(data)
             for m in textproc.PARAM_TAG_RE.finditer(text):
                 tag = m.group(0)
                 nm = textproc.PARAM_NAME_RE.search(tag)

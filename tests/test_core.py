@@ -309,6 +309,43 @@ class CharsetTests(unittest.TestCase):
         out, _ = textproc.encode_toc(toc, "utf-8")
         self.assertEqual(out, toc.encode("ascii"))
 
+    def test_decode_toc_gbk_despite_latin1_meta(self):
+        # 目录文件常残留 charset=iso-8859-1 声明，但实际已按 GBK 回写；
+        # 二次读取必须识别真实字节，不能盲信 meta 造成双编码乱码。
+        toc = (
+            '<html><head><meta http-equiv="Content-Type" '
+            'content="text/html; charset=iso-8859-1"></head>'
+            '<body><param name="Name" value="介绍"></body></html>'
+        )
+        text, _codec = textproc.decode_toc(toc.encode("gb18030"))
+        self.assertIn("介绍", text)
+        self.assertNotIn("½éÉÜ", text)
+
+
+class TocInjectTests(unittest.TestCase):
+    def test_add_search_preserves_gbk_title(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "search.html"), "w", encoding="utf-8") as f:
+                f.write("<html></html>")
+            hhc = os.path.join(tmp, "toc.hhc")
+            toc = (
+                '<html><head><meta http-equiv="Content-Type" '
+                'content="text/html; charset=iso-8859-1"></head><body><UL>'
+                '<LI><OBJECT type="text/sitemap">'
+                '<param name="Name" value="介绍">'
+                '<param name="Local" value="a.html"></OBJECT></LI>'
+                "</UL></body></html>"
+            )
+            with open(hhc, "wb") as f:
+                f.write(toc.encode("gb18030"))
+            self.assertTrue(chm_ops.add_search_to_toc(tmp))
+            with open(hhc, "rb") as f:
+                decoded = f.read().decode("gb18030")
+            self.assertIn("介绍", decoded)
+            self.assertNotIn("½éÉÜ", decoded)
+            self.assertIn("全文搜索", decoded)
+            self.assertIn("search.html", decoded)
+
 
 class PipelineTranslateTests(unittest.TestCase):
     """全局去重批量翻译：装批、并行、缓存/术语直取与失败归类。"""

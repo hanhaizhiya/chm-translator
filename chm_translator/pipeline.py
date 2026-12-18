@@ -73,11 +73,14 @@ class Pipeline:
         """
         with open(path, "rb") as f:
             data = f.read()
-        text, codec = textproc.decode_html(data)
         if kind == "toc":
+            # 目录文件不能盲信 meta charset（常见残留 iso-8859-1），
+            # 需按真实字节识别 GBK/GB18030 等编码，见 textproc.decode_toc
+            text, codec = textproc.decode_toc(data)
             units = textproc.extract_param_units(text)
             tokens = None
         else:
+            text, codec = textproc.decode_html(data)
             tokens = textproc.tokenize(text)
             units = textproc.build_units(
                 tokens, translate_attrs=bool(self.settings["translate_attrs"])
