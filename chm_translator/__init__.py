@@ -7,4 +7,4 @@
 - search.py    纯前端搜索页生成器；chm_ops + config 负责打包与便携配置
 """
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
