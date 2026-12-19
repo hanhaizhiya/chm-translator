@@ -684,14 +684,16 @@ class App(tk.Tk):
             height=max(self._tools_label.winfo_reqheight(), self.log_toggle.winfo_reqheight()),
         )
         footer.grid_propagate(False)
-        # 窗口宽度贴合内容：内容宽 + 左右留白，窗体的右边界就落在内容右边界附近；
-        # 用户拉宽窗口时内容仍保持左对齐、右缘不变。
+        # 窗口宽度贴合内容：内容宽 + 左右留白，窗体的右边界就落在内容右边界附近。
         # 小屏保护：默认尺寸可能超出可用屏幕（如 1366x768 笔记本），按屏幕夹取。
         win_w, win_h, min_h = _clamp_window_size(
             self.winfo_screenwidth(), self.winfo_screenheight(), content_w, pad_x
         )
         self.geometry(f"{win_w}x{win_h}")
         self.minsize(win_w, min_h)
+        # 界面按内容宽度设计：禁止拉伸与最大化，避免最大化后设置区左侧堆积、
+        # 右侧大片空白显得不协调（低分辨率下仍可用，高度已按屏幕夹取）。
+        self.resizable(False, False)
 
     # ------------------------------------------------------------ 配置读写
 
