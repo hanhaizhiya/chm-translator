@@ -209,6 +209,60 @@ class PlaceholderRetryTests(unittest.TestCase):
         self.assertIn("{{2}}", values[0])
         self.assertEqual(eng.calls, 2)
 
+    def test_preswap_learned_after_systemic_drop(self):
+        # 首批发现系统性丢 {{n}}：重试一次并记住；下一批直接预交换，只发一次请求
+        eng = self.DropCurlyEngine()
+        first = eng.translate_batch(["Click {{1}}OK{{2}} to apply."], "简体中文")
+        self.assertTrue(eng._ph_preswap)
+        self.assertIn("{{1}}", first[0])
+        self.assertEqual(eng.calls, 2)
+        second = eng.translate_batch(["Press {{1}}Enter{{2}} to confirm."], "简体中文")
+        self.assertEqual(eng.calls, 3)
+        self.assertIn("{{1}}", second[0])
+        self.assertIn("{{2}}", second[0])
+
+    def test_preswap_not_triggered_on_partial_drop(self):
+        # 偶发丢少数占位符的通用模型不切换风格，只重试丢失段
+        class PartialDropEngine(BaseEngine):
+            label = "partial"
+
+            def __init__(self):
+                super().__init__({})
+                self.calls = 0
+
+            def _chat(self, system, user):
+                self.calls += 1
+                out = []
+                for line in user.splitlines():
+                    m = re.match(r"^【(\d+)】(.*)$", line)
+                    if m:
+                        text = m.group(2)
+                        if m.group(1) == "1":
+                            text = re.sub(r"\{\{\d+\}\}", "", text)
+                        out.append(f"【{m.group(1)}】译：{text}")
+                return "\n".join(out)
+
+        eng = PartialDropEngine()
+        values = eng.translate_batch(
+            ["Click {{1}}OK{{2}}.", "Press {{1}}Enter{{2}}.", "See {{1}}more{{2}}."],
+            "简体中文",
+        )
+        self.assertFalse(eng._ph_preswap)
+        self.assertEqual(eng.calls, 2)
+        for v in values:
+            self.assertIn("{{1}}", v)
+            self.assertIn("{{2}}", v)
+
+    def test_preswap_keeps_plain_segments_untouched(self):
+        # 无占位符段落不参与 [n]→{{n}} 还原，避免把译文里自然的 [1] 改成 {{1}}
+        eng = self.DropCurlyEngine()
+        eng._ph_preswap = True
+        values = eng.translate_batch(
+            ["Click {{1}}OK{{2}}.", "See [1] for details."], "简体中文"
+        )
+        self.assertIn("{{1}}", values[0])
+        self.assertEqual(values[1], "译：See [1] for details.")
+
     def test_no_retry_when_ok(self):
         class GoodEngine(BaseEngine):
             label = "good"

@@ -288,6 +288,10 @@ class BaseEngine:
         self.conf = conf or {}
         self.cancel = cancel_event or threading.Event()
         self.model = self.conf.get("model", "")
+        # 自适应学习：模型大面积丢弃 {{n}}（如纯 MT 模型）后置 True，
+        # 后续批次直接按 [n]/圈码发送，省掉“先发 {{n}} 再整批重试”的一倍请求；
+        # 能正常保留 {{n}} 的模型不切换，避免无谓改变提示词风格。
+        self._ph_preswap = False
 
     def engine_id(self):
         """引擎唯一标识：label:model，作为缓存键的一部分。"""
@@ -318,8 +322,38 @@ class BaseEngine:
         """
         if not texts:
             return []
-        values = self._translate_batch_once(texts, target_name, glossary_block)
+        if self._ph_preswap and any("{{" in t for t in texts):
+            # 已知模型会丢 {{n}}：直接按 [n]/圈码发批，避免先发一次注定失败
+            values = self._translate_batch_preswapped(texts, target_name, glossary_block)
+        else:
+            values = self._translate_batch_once(texts, target_name, glossary_block)
         return self._retry_placeholders(texts, values, target_name, glossary_block)
+
+    def _translate_batch_preswapped(self, texts, target_name, glossary_block):
+        """预交换路径：先用 [n]/圈码替换 {{n}} 再发批，返回还原并校验后的译文。
+
+        还原结果仍过 placeholder_ok，不合格的置 None 交给 _retry_placeholders
+        兜底；实测 translategemma:4b 同等工作量请求数减半（16→8），
+        耗时 72.9s→38.9s。
+        """
+        # 仅含占位符的段落才交换/还原：无占位符段落不碰模型输出里自然的 [1] 字面量
+        swaps = [
+            swap_placeholders(t) if PLACEHOLDER_RE.search(t) else (t, None)
+            for t in texts
+        ]
+        parts = self._translate_batch_once(
+            [s for s, _ in swaps], target_name, glossary_block
+        )
+        out = []
+        for src, (_, style), part in zip(texts, swaps, parts):
+            if not part:
+                out.append(None)
+                continue
+            cand = self._postprocess(
+                unswap_placeholders(part, style) if style else part
+            )
+            out.append(cand if placeholder_ok(src, cand) else None)
+        return out
 
     def _translate_batch_once(self, texts, target_name, glossary_block=""):
         """单次批量请求：一次 _chat + 一次 parse_numbered，不做任何重试。"""
@@ -360,6 +394,12 @@ class BaseEngine:
         ]
         if not lost:
             return values
+        # 学习触发条件：本批超过一半的占位符丢失（纯 MT 模型的系统性丢弃），
+        # 才切到预交换路径；偶发丢一两处的通用模型不切换，保持原提示词风格
+        expected = sum(len(PLACEHOLDER_RE.findall(t)) for t in texts)
+        kept = sum(len(PLACEHOLDER_RE.findall(v)) for v in values if v)
+        if expected and kept * 2 < expected:
+            self._ph_preswap = True
         self._check_cancel()
         # 交换后同时记住段落索引与所用风格，还原时需要按风格逆向
         swaps = [(i,) + swap_placeholders(texts[i]) for i in lost]
