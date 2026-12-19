@@ -126,7 +126,8 @@ def apply_theme(root):
     style.configure("Field.TLabel", background=c["bg"], foreground=c["muted"])
     style.configure("Muted.TLabel", background=c["bg"], foreground=c["muted"])
     style.configure("Faint.TLabel", background=c["bg"], foreground=c["faint"], font=small)
-    style.configure("Status.TLabel", background=c["bg"], foreground=c["accent"], font=(family, 9, "bold"))
+    # 状态文字用次要文字色（与页脚 muted 同色系）：强调蓝会让人误以为可点击
+    style.configure("Status.TLabel", background=c["bg"], foreground=c["muted"], font=(family, 9, "bold"))
     style.configure("Footer.TLabel", background=c["bg"], foreground=c["muted"], font=small)
 
     # 次级按钮：白底细边框；悬停浅蓝、按下浅蓝加深
@@ -211,7 +212,8 @@ def apply_theme(root):
         darkcolor=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
     )
 
-    # 切换选项（复选框）：用工具按钮外观，选中时浅蓝底 + 蓝字
+    # 切换选项（复选框）：用工具按钮外观；选中用实心强调蓝 + 白字，
+    # 与单选分段（浅蓝底 + 蓝字）区分开，避免单选组和多选开关看起来一模一样
     style.configure(
         "Chip.Toolbutton",
         background=c["surface"], foreground=c["muted"],
@@ -220,11 +222,11 @@ def apply_theme(root):
     )
     style.map(
         "Chip.Toolbutton",
-        background=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
-        foreground=[("disabled", c["disabled_fg"]), ("selected", c["accent"])],
+        background=[("disabled", c["disabled_bg"]), ("selected", c["accent"]), ("active", c["hover"])],
+        foreground=[("disabled", c["disabled_fg"]), ("selected", c["surface"])],
         bordercolor=[("disabled", c["border"]), ("selected", c["accent"])],
-        lightcolor=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
-        darkcolor=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
+        lightcolor=[("disabled", c["disabled_bg"]), ("selected", c["accent"]), ("active", c["hover"])],
+        darkcolor=[("disabled", c["disabled_bg"]), ("selected", c["accent"]), ("active", c["hover"])],
     )
 
     # 搜索模式行专用：内边距略窄，配合 fill/expand 让该行右缘与上方「浏览…」按钮列对齐
@@ -431,17 +433,7 @@ class App(tk.Tk):
         # ---------- 翻译引擎 ----------
         eng_head = ttk.Frame(top)
         eng_head.grid(row=5, column=0, sticky="ew", pady=(10, 0))
-        eng_head.columnconfigure(0, weight=1)
         ttk.Label(eng_head, text="翻译引擎", style="SectionTitle.TLabel").grid(row=0, column=0, sticky="w")
-        lang_box = ttk.Frame(eng_head)
-        lang_box.grid(row=0, column=1, sticky="e")
-        ttk.Label(lang_box, text="目标语言", style="Field.TLabel").pack(side="left", padx=(0, 8))
-        self.lang_var = tk.StringVar()
-        self.lang_combo = ttk.Combobox(
-            lang_box, textvariable=self.lang_var, values=combo_labels(),
-            state="readonly", width=22,
-        )  # readonly：取值范围受代码控制，防止用户手输非法语言值
-        self.lang_combo.pack(side="left")
 
         self.engine_var = tk.StringVar(value="ollama")
         eng_modes = ttk.Frame(top)
@@ -456,6 +448,17 @@ class App(tk.Tk):
             command=self._toggle_engine, style="Seg.Toolbutton",
         )
         self.engine_openai_rb.pack(side="left", padx=(8, 0))
+        # 目标语言跟在引擎切换按钮同一行：此前放在标题行最右，最大化时会被推到
+        # 窗口最右缘、离「翻译引擎」很远；标签保持在 combo 左侧
+        ttk.Label(eng_modes, text="目标语言", style="Field.TLabel").pack(
+            side="left", padx=(20, 8)
+        )
+        self.lang_var = tk.StringVar()
+        self.lang_combo = ttk.Combobox(
+            eng_modes, textvariable=self.lang_var, values=combo_labels(),
+            state="readonly", width=22,
+        )  # readonly：取值范围受代码控制，防止用户手输非法语言值
+        self.lang_combo.pack(side="left")
 
         # 本地/在线两套连接配置同处一行区域：grid_remove 只是隐藏而非销毁，
         # 切换引擎时无需重建控件，已有输入内容也能保留
@@ -555,10 +558,11 @@ class App(tk.Tk):
         self.translate_attrs_chk.pack(side="left", padx=(8, 0))
         ttk.Label(opts, text="每批字符数", style="Field.TLabel").pack(side="left", padx=(20, 8))
         self.batch_var = tk.StringVar()
+        # width=8 给四位数字和上下箭头留出间距，避免箭头拥挤；右侧留少量空隙
         self.batch_spin = ttk.Spinbox(
-            opts, from_=500, to=4000, increment=100, textvariable=self.batch_var, width=6
+            opts, from_=500, to=4000, increment=100, textvariable=self.batch_var, width=8
         )
-        self.batch_spin.pack(side="left")
+        self.batch_spin.pack(side="left", padx=(2, 4))
 
         ttk.Label(adv, text="CHM 编译器", style="Field.TLabel", width=11, anchor="w").grid(
             row=2, column=0, sticky="w", padx=(0, 10), pady=(8, 0)
@@ -658,6 +662,18 @@ class App(tk.Tk):
             line = tk.Frame(top, height=1, bg=c["border"])
             line.grid(row=row, column=0, sticky="ew", pady=(11, 0))
 
+        # ---------- 输入列等宽 ----------
+        # 各行输入框宽度略有差异（Combobox 的箭头计宽不同），最大化后右侧按钮列
+        # 会错位；把每个容器第 1 列统一为最宽请求宽度，按钮列起点即对齐。
+        self._unify_field_column(
+            self.ollama_frame, [self.ollama_url_entry, self.ollama_model_combo]
+        )
+        self._unify_field_column(
+            self.openai_frame,
+            [self.openai_url_entry, self.openai_key_entry, self.openai_model_combo],
+        )
+        self._unify_field_column(adv, [self.glossary_entry, self.compiler_entry])
+
         # ---------- 统一内容基准宽度 ----------
         # 以高级选项里术语表行（标签 + 输入框 + 浏览按钮）的总宽度为基准设定初始窗口宽度：
         # 启动时右边界贴合内容；窗口被拉宽/最大化后各区域随窗口伸展（不锁死宽度）。
@@ -678,6 +694,16 @@ class App(tk.Tk):
         self.minsize(win_w, min_h)
 
     # ------------------------------------------------------------ 配置读写
+
+    def _unify_field_column(self, frame, widgets):
+        """把同一容器里输入控件所在列（第 1 列）统一为最宽请求宽度。
+
+        Entry 与 Combobox 的实际宽度略有差异；统一 minsize 后第 2 列（按钮列）
+        的起点在所有行一致，最大化时右侧按钮仍对齐成一列。
+        """
+        self.update_idletasks()
+        width = max(w.winfo_reqwidth() for w in widgets)
+        frame.columnconfigure(1, minsize=width)
 
     def _load_to_ui(self):
         """把 Settings 载入各控件；语言是 code↔标签双向映射，故循环反查而非直接用标签匹配。"""
