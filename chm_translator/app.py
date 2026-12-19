@@ -12,7 +12,7 @@ import os
 import queue
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 from . import chm_ops
 from .config import Settings
@@ -27,6 +27,234 @@ OPENAI_MODEL_PRESETS = [
     "qwen-plus", "qwen-turbo", "glm-4-plus", "moonshot-v1-8k",
 ]
 
+# 应用图标：64x64 蓝底白字「译」（PNG 以 base64 内嵌，避免额外资源文件）
+APP_ICON_PNG = (
+    "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFf0lEQVR4nO1bfWwTZRj/3fXj2m7tZhngcHFjIkYCczBZ"
+    "NBqjAltgRokYg0RE0CwCDkjEBFAxSkhYxGEkfLg5gi4SdYJETEaMMxsIQsQlrpPhtoQZrBFpXT/X9dq7849KV3r92H2s"
+    "t7X9Jf2j975973l+7+99nud9r0dAAO5+6QYnpL9S6G+eSoy1b9KOk8XpeEhGBpmocbI7DyT3ISY76eB4LMRSA08B6eo8"
+    "ENs3MlmHdEO0jwljQCYgTEAmzP5NRPpKRl/IFNz0ObsElDZAaRCZKP9IZLwCsgQobYDSkI2AdVV6NNQaoZpklKqlDpCj"
+    "I7BnbS6qKygAQJABth1xg40KrW+szMGaxXqpt+Oh/y8GNTuHRP9eEgHF01Ro3GTCzNtV4WvLH6RABzi8+alHytApgyTB"
+    "DnlYEDE21M8+osPWFTlShk4ZJBHgGubwyn4XPD5+KVG7VI91VfJLPhqcxCpGlkLo0TItDteZQEapgeOArR+7ceqiHyQB"
+    "EARgoAisXhQix2QgYBkMYsMBF2xONu74lfdo8OF6E/IMt96AYYHNh134rosWbbssMbujm0bDCS/v+i8DAVz8PQAAYDnA"
+    "aCDQtus2bFlugOl/Z+aVqPHF9nzMmqEGw4L3efohHZq35PGc5zhg+1G3JOcBGdNgY5sPpy76AYSMazrtw+r3nPjHMTqz"
+    "Dg+H+lYvT7YzzCS+3JGHtVX6sIoKzST2rzdi95pcqFXg4d1jHpw875dst6x7AZ2WwKFXTWhp9+GHX+PPzOpFerz1XOwg"
+    "2X01iE4LjZer9dBT/AhLBzm885kXrWdHZLFZsc3QMw/rsOuFXEGFk9XOou6QCz2DQdnskFwIicVXP47g7yEGBzeaoNMm"
+    "f47xc18AGw+64PDIO1+iFfD84zrsXJUbt/2Dk8M4+O1wzLa5JWpUV1CoXqBFyfQYCzwGOA6w2hlcucag91oQg9cZ2Fws"
+    "bE4WNhcHh5cVlRLHXQEGisC8EjXKZoY+8+/SYFq+8NhLEEBRgQpFBSosnq/ltT/x9hD6rIzgccedgIWzNWjabBpzf44L"
+    "pUwhseGn3oAo54EUENBpofHNBT+efIBK2M/p5XDi3AiOdYzA4+OwrJLC0vu1KC/VxEyDkfjke59o+0QT8KeNRUd3KNVN"
+    "yycx5874Q9W3erFkgRb6qGBnc7E4Y6HRdonGucs0ghGT2NLuQ0u7DwaKwMLZGlTMUmNOsRpzi9UwG0flYbWP2iEGogno"
+    "6KbDN66ppLCv1hi37w0ni5b2ESyZr0XPH0F0Xw3iwpUA+qzBcOAyUAQufzSF99t7a23otNDotIw6OcVIoni6CiXTVbjh"
+    "YHlbbyFIWRrce9yLvcf55bIY2N0s7G4WXQMByWOltA7obSwQfGLU21iQsL1rIICVe5yibZpkB1jyI0uA0gYojZTGgAV1"
+    "9rh/SjJQBM43mHnXK+rsYOKflUjKAEAKCCgvVaPQrELbJT98fuHWDvu5hARIxbgugcfKtDj6Wh4KzRN3pY2bApYtpLDp"
+    "KQNIIvTsoHVHPu4rFX67ZGkQCJXCuz8XV2OMGwGz7xgt4KfmTVwFpMSyGRN4CchimcmQ+EQnL2fiEiDLEigv1cRtO/sb"
+    "jW1HPHD7ON5zg0iITYMAEGDE50LJBBQVqFBTyT+hYVhg39deNJ32SXp6M+HToNXO4GzPrbuyf90sXnzficY2ac6nApIJ"
+    "4Djg9WY3Bq+HTjP6rAxW7HaGnwhNdMgSnTw+DhsOuHDGQmNVvQNWm7jzOSWQ/ZeY0gYojSwBShugNEghLxilG/qbpxJZ"
+    "BShtgFK4qXwy8ksmIqyATCIh0teMWwLRE00makw3jOm9wXQlIZ5fCZ1Nl31CoklN65enx6JmQXKfLGQIWcb/ATrNA4Kz"
+    "n5stAAAAAElFTkSuQmCC"
+)
+
+# 浅色专业工具主题：中性灰底 + 白色控件表面 + 单一蓝色强调。
+# 所有视觉色值集中在这里，后续调整配色只改这一处。
+COLORS = {
+    "bg": "#F4F6FA",           # 窗口背景
+    "surface": "#FFFFFF",      # 输入框 / 列表 / 日志等控件表面
+    "panel": "#FAFBFD",        # 日志等弱化面板的底色
+    "hover": "#EFF4FE",        # 次级按钮悬停底色
+    "border": "#DCE3ED",       # 分隔线与面板边框
+    "border_strong": "#C5D0DE",  # 输入框、次级按钮边框
+    "text": "#0F1B2D",         # 主文字
+    "log_text": "#56657A",     # 弱化后的日志正文
+    "muted": "#5B6B82",        # 次要文字（字段标签、提示）
+    "faint": "#8A98AB",        # 更弱的辅助文字
+    "accent": "#2563EB",       # 强调蓝：主按钮、选中态
+    "accent_hover": "#1D4ED8",
+    "accent_pressed": "#1E40AF",
+    "accent_soft": "#E8F0FE",  # 选中项浅蓝底
+    "disabled_bg": "#E9EEF5",
+    "disabled_fg": "#9AA7B8",
+    "success": "#0E9F6E",
+    "error": "#DC2626",
+    "trough": "#E2E8F0",
+}
+
+
+def _ui_font_family(root):
+    """挑选本机可用的中文界面字体，避免 Tk 默认字体在不同平台观感不一。"""
+    try:
+        families = set(tkfont.families(root))
+    except Exception:
+        return "TkDefaultFont"
+    for name in (
+        "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
+        "Noto Sans CJK SC", "WenQuanYi Micro Hei", "Segoe UI",
+    ):
+        if name in families:
+            return name
+    return "TkDefaultFont"
+
+
+def apply_theme(root):
+    """应用 clam 主题与统一样式，返回界面字体名。
+
+    选用 clam 而非 Windows 原生 vista 主题：vista 主题的颜色与边框由系统固定，
+    无法统一背景、边框和强调色；clam 的主题元素可配置，才能做出一致的视觉语言。
+    """
+    c = COLORS
+    family = _ui_font_family(root)
+    root.configure(background=c["bg"])
+
+    style = ttk.Style(root)
+    style.theme_use("clam")
+
+    base = (family, 9)
+    small = (family, 8)
+
+    style.configure(
+        ".",
+        background=c["bg"], foreground=c["text"], font=base,
+        bordercolor=c["border_strong"], lightcolor=c["bg"], darkcolor=c["bg"],
+        troughcolor=c["trough"], focuscolor=c["accent"],
+        selectbackground=c["accent_soft"], selectforeground=c["text"],
+        fieldbackground=c["surface"],
+    )
+    style.configure("TFrame", background=c["bg"])
+    style.configure("TLabel", background=c["bg"], foreground=c["text"])
+    style.configure("SectionTitle.TLabel", background=c["bg"], foreground=c["text"], font=(family, 10, "bold"))
+    style.configure("Field.TLabel", background=c["bg"], foreground=c["muted"])
+    style.configure("Muted.TLabel", background=c["bg"], foreground=c["muted"])
+    style.configure("Faint.TLabel", background=c["bg"], foreground=c["faint"], font=small)
+    style.configure("Status.TLabel", background=c["bg"], foreground=c["accent"], font=(family, 9, "bold"))
+    style.configure("Footer.TLabel", background=c["bg"], foreground=c["muted"], font=small)
+
+    # 次级按钮：白底细边框；悬停浅蓝、按下浅蓝加深
+    style.configure(
+        "TButton",
+        background=c["surface"], foreground=c["text"],
+        bordercolor=c["border_strong"], lightcolor=c["surface"], darkcolor=c["surface"],
+        relief="solid", borderwidth=1, padding=(12, 7), font=base, anchor="center",
+    )
+    style.map(
+        "TButton",
+        background=[("disabled", c["disabled_bg"]), ("pressed", c["accent_soft"]), ("active", c["hover"])],
+        foreground=[("disabled", c["disabled_fg"])],
+        bordercolor=[("disabled", c["border"]), ("focus", c["accent"]), ("active", c["accent"])],
+        lightcolor=[("disabled", c["disabled_bg"]), ("pressed", c["accent_soft"]), ("active", c["hover"])],
+        darkcolor=[("disabled", c["disabled_bg"]), ("pressed", c["accent_soft"]), ("active", c["hover"])],
+    )
+
+    # 主按钮：实心强调蓝 + 白色粗体字
+    style.configure(
+        "Accent.TButton",
+        background=c["accent"], foreground="#FFFFFF",
+        bordercolor=c["accent"], lightcolor=c["accent"], darkcolor=c["accent"],
+        relief="solid", borderwidth=1, padding=(20, 7), font=(family, 10, "bold"),
+    )
+    style.map(
+        "Accent.TButton",
+        background=[("disabled", c["disabled_bg"]), ("pressed", c["accent_pressed"]), ("active", c["accent_hover"])],
+        foreground=[("disabled", c["disabled_fg"])],
+        bordercolor=[("disabled", c["border"]), ("pressed", c["accent_pressed"]), ("active", c["accent_hover"])],
+        lightcolor=[("disabled", c["disabled_bg"]), ("pressed", c["accent_pressed"]), ("active", c["accent_hover"])],
+        darkcolor=[("disabled", c["disabled_bg"]), ("pressed", c["accent_pressed"]), ("active", c["accent_hover"])],
+    )
+
+    # 输入控件：白底细边框，聚焦时边框变强调蓝
+    field = dict(
+        fieldbackground=c["surface"], foreground=c["text"],
+        bordercolor=c["border_strong"], lightcolor=c["surface"], darkcolor=c["surface"],
+        relief="solid", borderwidth=1,
+        selectbackground=c["accent_soft"], selectforeground=c["text"],
+    )
+    style.configure("TEntry", padding=(8, 5), insertcolor=c["text"], **field)
+    style.map(
+        "TEntry",
+        bordercolor=[("focus", c["accent"])],
+        fieldbackground=[("disabled", c["disabled_bg"]), ("readonly", c["surface"])],
+        foreground=[("disabled", c["disabled_fg"])],
+    )
+    style.configure(
+        "TCombobox", padding=(8, 5), arrowcolor=c["muted"],
+        background=c["surface"], **field,
+    )
+    style.map(
+        "TCombobox",
+        fieldbackground=[("readonly", c["surface"]), ("disabled", c["disabled_bg"])],
+        selectbackground=[("readonly", c["surface"])], selectforeground=[("readonly", c["text"])],
+        bordercolor=[("focus", c["accent"])],
+        foreground=[("disabled", c["disabled_fg"])],
+        arrowcolor=[("disabled", c["disabled_fg"])],
+    )
+    style.configure("TSpinbox", padding=(6, 6), arrowcolor=c["muted"], **field)
+    style.map(
+        "TSpinbox",
+        bordercolor=[("focus", c["accent"])],
+        fieldbackground=[("disabled", c["disabled_bg"])],
+        foreground=[("disabled", c["disabled_fg"])],
+    )
+
+    # 分段单选：选中 = 浅蓝底 + 蓝字 + 蓝边
+    style.configure(
+        "Seg.Toolbutton",
+        background=c["surface"], foreground=c["text"],
+        bordercolor=c["border_strong"], lightcolor=c["surface"], darkcolor=c["surface"],
+        relief="solid", borderwidth=1, padding=(14, 7), font=base, anchor="center",
+    )
+    style.map(
+        "Seg.Toolbutton",
+        background=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
+        foreground=[("disabled", c["disabled_fg"]), ("selected", c["accent"])],
+        bordercolor=[("disabled", c["border"]), ("selected", c["accent"])],
+        lightcolor=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
+        darkcolor=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
+    )
+
+    # 切换选项（复选框）：用工具按钮外观，选中时浅蓝底 + 蓝字
+    style.configure(
+        "Chip.Toolbutton",
+        background=c["surface"], foreground=c["muted"],
+        bordercolor=c["border_strong"], lightcolor=c["surface"], darkcolor=c["surface"],
+        relief="solid", borderwidth=1, padding=(11, 5), font=base, anchor="center",
+    )
+    style.map(
+        "Chip.Toolbutton",
+        background=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
+        foreground=[("disabled", c["disabled_fg"]), ("selected", c["accent"])],
+        bordercolor=[("disabled", c["border"]), ("selected", c["accent"])],
+        lightcolor=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
+        darkcolor=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
+    )
+
+    # 搜索模式行专用：内边距略窄，配合 fill/expand 让该行右缘与上方「浏览…」按钮列对齐
+    style.configure(
+        "SegNarrow.Toolbutton",
+        background=c["surface"], foreground=c["text"],
+        bordercolor=c["border_strong"], lightcolor=c["surface"], darkcolor=c["surface"],
+        relief="solid", borderwidth=1, padding=(8, 7), font=base, anchor="center",
+    )
+    style.map(
+        "SegNarrow.Toolbutton",
+        background=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
+        foreground=[("disabled", c["disabled_fg"]), ("selected", c["accent"])],
+        bordercolor=[("disabled", c["border"]), ("selected", c["accent"])],
+        lightcolor=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
+        darkcolor=[("disabled", c["disabled_bg"]), ("selected", c["accent_soft"]), ("active", c["hover"])],
+    )
+
+    style.configure("Horizontal.TProgressbar", troughcolor=c["trough"], background=c["accent"],
+                    bordercolor=c["trough"], lightcolor=c["accent"], darkcolor=c["accent"], thickness=8)
+    style.configure("TScrollbar", background="#C4CFDE", troughcolor=c["bg"],
+                    bordercolor=c["bg"], arrowcolor=c["muted"], relief="flat", arrowsize=12)
+    style.map("TScrollbar", background=[("active", "#A9B8CC")])
+
+    # 下拉弹出列表（Tk 内部用 Listbox 实现，只能通过 option 数据库控制）
+    root.option_add("*TCombobox*Listbox.background", c["surface"])
+    root.option_add("*TCombobox*Listbox.foreground", c["text"])
+    root.option_add("*TCombobox*Listbox.selectBackground", c["accent_soft"])
+    root.option_add("*TCombobox*Listbox.selectForeground", c["text"])
+    root.option_add("*TCombobox*Listbox.font", base)
+    root.option_add("*TCombobox*Listbox.borderWidth", 0)
+    return family
+
 
 class App(tk.Tk):
     """主窗口：来源选择 → 引擎配置 → 批量翻译 → 日志/进度汇总 的单窗口应用。"""
@@ -40,8 +268,14 @@ class App(tk.Tk):
         """
         super().__init__()
         self.title("CHM 翻译助手")
-        self.geometry("900x720")
-        self.minsize(780, 620)
+        self.geometry("980x920")
+        self.minsize(880, 850)  # 下限保证设置区不被裁切、日志区仍留出数行
+        self._font_family = apply_theme(self)  # 先套主题与样式，再构建控件
+        try:
+            self._icon = tk.PhotoImage(data=APP_ICON_PNG)
+            self.iconphoto(True, self._icon)  # 需保留引用，否则图片被回收后图标变空白
+        except tk.TclError:
+            pass  # 图标加载失败不影响主界面
         self.settings = Settings.load()     # 全局配置（引擎/地址/语言/高级参数），启动回填、退出回写
         self.events = queue.Queue()         # 线程→主线程事件队列：后台线程只 put，主线程只 get
         self.cancel = threading.Event()     # 协作式取消标志：_cancel 置位，pipeline 轮询感知后主动中断
@@ -52,10 +286,15 @@ class App(tk.Tk):
         self._picked_files = []
         self._picked_folder = ""
         self._picked_found = []
+        self._list_drag = None            # 文件列表高度拖拽状态（按下时记录起点）
+        self._log_visible = False        # 日志区默认折叠隐藏，由底部「运行日志」箭头展开
+        self._log_height = 160           # 日志展开时占用的窗格高度（折叠时记住手动拖出的高度）
+        self._fitting = False            # 列表自动填充/分隔条整理时的重入保护
 
         self._build_ui()
         self._load_to_ui()
         self._toggle_engine()
+        self.after_idle(self._sync_paned_initial)  # 首次显示后把分隔条放到合适位置
         self.protocol("WM_DELETE_WINDOW", self._on_close)   # 拦截关闭按钮：先走统一清理再销毁
         self._poll_id = self.after(100, self._poll_events)  # 轮询定时器句柄，退出时用 after_cancel 撤销
         threading.Thread(target=self._detect_tools, daemon=True).start()  # 工具检测走后台，避免启动卡顿
@@ -64,206 +303,315 @@ class App(tk.Tk):
     # ------------------------------------------------------------ UI 构建
 
     def _build_ui(self):
-        """自上而下分区构建界面：来源 → 引擎 → 高级选项 → 操作/进度 → 日志 → 工具状态。
+        """自上而下构建界面：来源 → 引擎 → 高级选项 → 操作 → 日志 → 工具状态。
 
-        整体 grid 布局且日志区所在行设 weight=1：窗口纵向拉伸时优先扩日志区，
-        其余分区保持原有比例。
+        视觉约定（由 apply_theme 统一提供）：窗口浅灰底，输入框/按钮/列表框为
+        白色表面，分组之间用细分隔线隔开；主操作「开始翻译」使用唯一强调色。
+        日志区占据可拉伸的剩余高度（row weight=1），窗口放大时优先扩展日志。
         """
-        pad = {"padx": 6, "pady": 4}
-        root = ttk.Frame(self, padding=10)
+        c = COLORS
+        family = self._font_family
+        pad_x = 18
+
+        root = ttk.Frame(self, padding=(pad_x, 12, pad_x, 10))
         root.pack(fill="both", expand=True)
         root.columnconfigure(0, weight=1)
+        root.rowconfigure(0, weight=1)
 
-        # 来源区：文件（可多选）与文件夹两种模式共用一套选择与执行流程
-        source = ttk.LabelFrame(root, text="翻译来源", padding=8)
-        source.grid(row=0, column=0, sticky="ew", **pad)
-        source.columnconfigure(2, weight=1)
+        # 上方设置区与下方日志区用 PanedWindow 分隔：拖动中间分隔条即可调节日志高度。
+        # 选经典 tk.PanedWindow 而非 ttk 版本：clam 主题的 ttk 分隔条只有几个小点，
+        # 经典版本能直接画出一条清晰的分隔带并指定拖动光标。
+        self.paned = tk.PanedWindow(
+            root, orient="vertical", bg=c["border"], sashwidth=6,
+            sashrelief="flat", sashpad=0, bd=0,
+            sashcursor="sb_v_double_arrow", opaqueresize=True,
+        )
+        self.paned.grid(row=0, column=0, sticky="nsew")
+        top = ttk.Frame(self.paned)
+        bottom = ttk.Frame(self.paned)
+        # 日志区默认隐藏：启动时只把设置区放进 PanedWindow，设置区独占全部高度，
+        # 文件列表自动拉高填满；点击底部「运行日志」箭头时再把日志窗格加入/移出，
+        # 展开后由分隔条分配上下高度。
+        self.paned.add(top, stretch="never", minsize=100)
+        self.paned.bind("<Configure>", self._on_paned_configure)
+        top.columnconfigure(0, weight=1)
+        bottom.columnconfigure(0, weight=1)
+        bottom.rowconfigure(0, weight=1)
+        self._top_pane = top
+        self._bottom_pane = bottom
+
+        # ---------- 翻译来源 ----------
+        head = ttk.Frame(top)
+        head.grid(row=0, column=0, sticky="ew")
+        ttk.Label(head, text="翻译来源", style="SectionTitle.TLabel").pack(side="left")
 
         self.source_mode_var = tk.StringVar(value="files")
+        mode_row = ttk.Frame(top)
+        mode_row.grid(row=1, column=0, sticky="w", pady=(8, 0))
         self.mode_files_rb = ttk.Radiobutton(
-            source, text="CHM 文件（可单选或多选）", value="files",
+            mode_row, text="CHM 文件（可单选或多选）", value="files",
             variable=self.source_mode_var, command=self._on_source_mode,
+            style="Seg.Toolbutton",
         )
-        self.mode_files_rb.grid(row=0, column=0, sticky="w")
+        self.mode_files_rb.pack(side="left")
         self.mode_folder_rb = ttk.Radiobutton(
-            source, text="文件夹（递归子文件夹，保持 CHM 互链）", value="folder",
+            mode_row, text="文件夹（递归子文件夹，保持 CHM 互链）", value="folder",
             variable=self.source_mode_var, command=self._on_source_mode,
+            style="Seg.Toolbutton",
         )
-        self.mode_folder_rb.grid(row=0, column=1, sticky="w", padx=(16, 0))
+        self.mode_folder_rb.pack(side="left", padx=(8, 0))
 
-        self.pick_btn = ttk.Button(source, text="选择文件…", command=self._pick_source)
-        self.pick_btn.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        pick_row = ttk.Frame(top)
+        pick_row.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        self.pick_btn = ttk.Button(pick_row, text="选择文件…", command=self._pick_source)
+        self.pick_btn.pack(side="left")
         self.pick_info_var = tk.StringVar(value="尚未选择")
-        ttk.Label(source, textvariable=self.pick_info_var, foreground="#555").grid(
-            row=1, column=1, columnspan=2, sticky="w", padx=(12, 0), pady=(6, 0)
+        ttk.Label(pick_row, textvariable=self.pick_info_var, style="Muted.TLabel").pack(
+            side="left", padx=(12, 0)
         )
 
-        list_row = ttk.Frame(source)
-        list_row.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        list_row = ttk.Frame(top)
+        list_row.grid(row=3, column=0, sticky="ew", pady=(6, 0))
         list_row.columnconfigure(0, weight=1)
-        self.pick_list = tk.Listbox(list_row, height=3, activestyle="none")
+        self.pick_list = tk.Listbox(
+            list_row, height=3, activestyle="none", exportselection=False,
+            background=c["surface"], foreground=c["text"],
+            selectbackground=c["accent_soft"], selectforeground=c["text"],
+            highlightthickness=1, highlightbackground=c["border"],
+            highlightcolor=c["accent"], relief="flat", bd=0,
+            font=(family, 9),
+        )
         self.pick_list.grid(row=0, column=0, sticky="ew")
         pick_scroll = ttk.Scrollbar(list_row, command=self.pick_list.yview)
         pick_scroll.grid(row=0, column=1, sticky="ns")
         self.pick_list.configure(yscrollcommand=pick_scroll.set)
+        # 列表底部可拖动手柄：上下拖动改变文件列表显示行数，日志区相应伸缩
+        grip = tk.Frame(list_row, height=10, bg=c["bg"], cursor="sb_v_double_arrow")
+        self._list_grip = grip
+        grip.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(2, 0))
+        grip_line = tk.Frame(
+            grip, width=36, height=3, bg=c["border_strong"], cursor="sb_v_double_arrow"
+        )
+        grip_line.place(relx=0.5, rely=0.5, anchor="center")
+        for widget in (grip, grip_line):
+            widget.bind("<ButtonPress-1>", self._on_list_grip_press)
+            widget.bind("<B1-Motion>", self._on_list_grip_drag)
 
-        # 语言与引擎：语言固定下拉；引擎单选切换本地/在线，两套连接配置靠显隐切换
-        engine_frame = ttk.LabelFrame(root, text="翻译引擎", padding=8)
-        engine_frame.grid(row=1, column=0, sticky="ew", **pad)
-        engine_frame.columnconfigure(1, weight=1)
-
-        ttk.Label(engine_frame, text="目标语言：").grid(row=0, column=0, sticky="w")
+        # ---------- 翻译引擎 ----------
+        eng_head = ttk.Frame(top)
+        eng_head.grid(row=5, column=0, sticky="ew", pady=(10, 0))
+        eng_head.columnconfigure(0, weight=1)
+        ttk.Label(eng_head, text="翻译引擎", style="SectionTitle.TLabel").grid(row=0, column=0, sticky="w")
+        lang_box = ttk.Frame(eng_head)
+        lang_box.grid(row=0, column=1, sticky="e")
+        ttk.Label(lang_box, text="目标语言", style="Field.TLabel").pack(side="left", padx=(0, 8))
         self.lang_var = tk.StringVar()
         self.lang_combo = ttk.Combobox(
-            engine_frame, textvariable=self.lang_var, values=combo_labels(), state="readonly", width=24
+            lang_box, textvariable=self.lang_var, values=combo_labels(),
+            state="readonly", width=22,
         )  # readonly：取值范围受代码控制，防止用户手输非法语言值
-        self.lang_combo.grid(row=0, column=1, sticky="w", padx=4)
+        self.lang_combo.pack(side="left")
 
-        radio_row = ttk.Frame(engine_frame)
-        radio_row.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
         self.engine_var = tk.StringVar(value="ollama")
+        eng_modes = ttk.Frame(top)
+        eng_modes.grid(row=6, column=0, sticky="w", pady=(8, 0))
         ttk.Radiobutton(
-            radio_row, text="本地 Ollama", value="ollama", variable=self.engine_var,
-            command=self._toggle_engine,
-        ).pack(side="left", padx=(0, 16))
-        ttk.Radiobutton(
-            radio_row, text="在线 API（OpenAI 兼容）", value="openai", variable=self.engine_var,
-            command=self._toggle_engine,
+            eng_modes, text="本地 Ollama", value="ollama", variable=self.engine_var,
+            command=self._toggle_engine, style="Seg.Toolbutton",
         ).pack(side="left")
+        ttk.Radiobutton(
+            eng_modes, text="在线 API（OpenAI 兼容）", value="openai", variable=self.engine_var,
+            command=self._toggle_engine, style="Seg.Toolbutton",
+        ).pack(side="left", padx=(8, 0))
 
-        # 本地/在线两套连接配置同处一个 LabelFrame：grid_remove 只是隐藏而非销毁，
+        # 本地/在线两套连接配置同处一行区域：grid_remove 只是隐藏而非销毁，
         # 切换引擎时无需重建控件，已有输入内容也能保留
-        self.ollama_frame = ttk.Frame(engine_frame)
-        self.ollama_frame.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        self.ollama_frame = ttk.Frame(top)
+        self.ollama_frame.grid(row=7, column=0, sticky="ew", pady=(10, 0))
         self.ollama_frame.columnconfigure(1, weight=1)
         self.glossary_var = tk.StringVar()
         self.ollama_url_var = tk.StringVar()
         self.ollama_model_var = tk.StringVar()
-        ttk.Label(self.ollama_frame, text="服务地址：").grid(row=0, column=0, sticky="w")
-        ttk.Entry(self.ollama_frame, textvariable=self.ollama_url_var).grid(
-            row=0, column=1, sticky="ew", padx=4
+        ttk.Label(self.ollama_frame, text="服务地址", style="Field.TLabel", width=11, anchor="w").grid(
+            row=0, column=0, sticky="w", padx=(0, 10)
         )
-        ttk.Label(self.ollama_frame, text="模型：").grid(row=1, column=0, sticky="w")
+        ttk.Entry(self.ollama_frame, textvariable=self.ollama_url_var).grid(
+            row=0, column=1, sticky="ew"
+        )
+        # 两个操作按钮放在同一列（各自对应一行输入），sticky=ew 让二者等宽、左右边缘对齐
+        ttk.Button(self.ollama_frame, text="测试连接", command=self._test_engine).grid(
+            row=0, column=2, sticky="ew", padx=(10, 0)
+        )
+        ttk.Label(self.ollama_frame, text="模型", style="Field.TLabel", width=11, anchor="w").grid(
+            row=1, column=0, sticky="w", padx=(0, 10), pady=(6, 0)
+        )
         self.ollama_model_combo = ttk.Combobox(
             self.ollama_frame, textvariable=self.ollama_model_var
         )
-        self.ollama_model_combo.grid(row=1, column=1, sticky="ew", padx=4, pady=(4, 0))
+        self.ollama_model_combo.grid(row=1, column=1, sticky="ew", pady=(6, 0))
         self.refresh_btn = ttk.Button(
-            self.ollama_frame, text="刷新列表", command=lambda: self._fetch_models(True)
+            self.ollama_frame, text="刷新列表",
+            command=lambda: self._fetch_models(True),
         )
-        self.refresh_btn.grid(row=1, column=2, padx=4, pady=(4, 0))
-        ttk.Button(self.ollama_frame, text="测试连接", command=self._test_engine).grid(
-            row=0, column=3, rowspan=2, padx=4
-        )
+        self.refresh_btn.grid(row=1, column=2, sticky="ew", padx=(10, 0), pady=(6, 0))
 
         # 在线 API 用预设下拉 + 可编辑：预设覆盖常见模型，手输则支持任意兼容接口的自定义模型
-        self.openai_frame = ttk.Frame(engine_frame)
-        self.openai_frame.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        self.openai_frame = ttk.Frame(top)
+        self.openai_frame.grid(row=7, column=0, sticky="ew", pady=(10, 0))
         self.openai_frame.columnconfigure(1, weight=1)
         self.openai_url_var = tk.StringVar()
         self.openai_key_var = tk.StringVar()
         self.openai_model_var = tk.StringVar()
-        ttk.Label(self.openai_frame, text="接口地址：").grid(row=0, column=0, sticky="w")
+        ttk.Label(self.openai_frame, text="接口地址", style="Field.TLabel", width=11, anchor="w").grid(
+            row=0, column=0, sticky="w", padx=(0, 10)
+        )
         ttk.Entry(self.openai_frame, textvariable=self.openai_url_var).grid(
-            row=0, column=1, sticky="ew", padx=4
+            row=0, column=1, sticky="ew"
         )
-        ttk.Label(self.openai_frame, text="API Key：").grid(row=1, column=0, sticky="w")
+        ttk.Label(self.openai_frame, text="API Key", style="Field.TLabel", width=11, anchor="w").grid(
+            row=1, column=0, sticky="w", padx=(0, 10), pady=(6, 0)
+        )
         ttk.Entry(self.openai_frame, textvariable=self.openai_key_var, show="*").grid(
-            row=1, column=1, sticky="ew", padx=4
+            row=1, column=1, sticky="ew", pady=(6, 0)
         )
-        ttk.Label(self.openai_frame, text="模型：").grid(row=2, column=0, sticky="w")
+        ttk.Label(self.openai_frame, text="模型", style="Field.TLabel", width=11, anchor="w").grid(
+            row=2, column=0, sticky="w", padx=(0, 10), pady=(6, 0)
+        )
         self.openai_model_combo = ttk.Combobox(
             self.openai_frame, textvariable=self.openai_model_var, values=OPENAI_MODEL_PRESETS
         )
-        self.openai_model_combo.grid(row=2, column=1, sticky="ew", padx=4)
+        self.openai_model_combo.grid(row=2, column=1, sticky="ew", pady=(6, 0))
         ttk.Button(self.openai_frame, text="测试连接", command=self._test_engine).grid(
-            row=0, column=2, rowspan=3, padx=4
+            row=0, column=2, sticky="ew", padx=(10, 0)
         )
 
-        # 高级选项：术语表与编译器走「输入框 + 浏览」模式，可手输也可点选
-        adv = ttk.LabelFrame(root, text="高级选项", padding=8)
-        adv.grid(row=2, column=0, sticky="ew", **pad)
-        adv.columnconfigure(1, weight=1)
-        ttk.Label(adv, text="术语表：").grid(row=0, column=0, sticky="w")
-        ttk.Entry(adv, textvariable=self.glossary_var).grid(row=0, column=1, sticky="ew", padx=4)
-        ttk.Button(adv, text="浏览…", command=self._browse_glossary).grid(row=0, column=2)
+        # ---------- 高级选项 ----------
+        adv_head = ttk.Frame(top)
+        adv_head.grid(row=9, column=0, sticky="ew", pady=(10, 0))
+        ttk.Label(adv_head, text="高级选项", style="SectionTitle.TLabel").pack(side="left")
+
+        adv = ttk.Frame(top)
+        adv.grid(row=10, column=0, sticky="ew")
+        # 输入框用适中固定宽度，不占满整行；路径过长时可在框内水平滚动
+        ttk.Label(adv, text="术语表", style="Field.TLabel", width=11, anchor="w").grid(
+            row=0, column=0, sticky="w", padx=(0, 10)
+        )
+        ttk.Entry(adv, textvariable=self.glossary_var, width=56).grid(
+            row=0, column=1, sticky="w"
+        )
+        ttk.Button(adv, text="浏览…", command=self._browse_glossary).grid(row=0, column=2, padx=(6, 0))
 
         opts = ttk.Frame(adv)
-        opts.grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        opts.grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.use_cache_var = tk.BooleanVar()
         self.translate_attrs_var = tk.BooleanVar()
-        ttk.Checkbutton(opts, text="使用翻译缓存（重复翻译几乎零耗时）", variable=self.use_cache_var).pack(
-            side="left", padx=(0, 16)
-        )
-        ttk.Checkbutton(opts, text="翻译 alt / title 等提示属性", variable=self.translate_attrs_var).pack(
-            side="left", padx=(0, 16)
-        )
-        ttk.Label(opts, text="每批字符数：").pack(side="left")
+        ttk.Checkbutton(
+            opts, text="使用翻译缓存（重复翻译几乎零耗时）",
+            variable=self.use_cache_var, style="Chip.Toolbutton",
+        ).pack(side="left")
+        ttk.Checkbutton(
+            opts, text="翻译 alt / title 等提示属性",
+            variable=self.translate_attrs_var, style="Chip.Toolbutton",
+        ).pack(side="left", padx=(8, 0))
+        ttk.Label(opts, text="每批字符数", style="Field.TLabel").pack(side="left", padx=(20, 8))
         self.batch_var = tk.StringVar()
         ttk.Spinbox(opts, from_=500, to=4000, increment=100, textvariable=self.batch_var, width=6).pack(
             side="left"
         )
 
-        ttk.Label(adv, text="CHM 编译器：").grid(row=2, column=0, sticky="w", pady=(4, 0))
+        ttk.Label(adv, text="CHM 编译器", style="Field.TLabel", width=11, anchor="w").grid(
+            row=2, column=0, sticky="w", padx=(0, 10), pady=(8, 0)
+        )
         self.compiler_var = tk.StringVar()
-        ttk.Entry(adv, textvariable=self.compiler_var).grid(
-            row=2, column=1, sticky="ew", padx=4, pady=(4, 0)
+        ttk.Entry(adv, textvariable=self.compiler_var, width=56).grid(
+            row=2, column=1, sticky="w", pady=(8, 0)
         )
         ttk.Button(adv, text="浏览…", command=self._browse_compiler).grid(
-            row=2, column=2, pady=(4, 0)
+            row=2, column=2, padx=(6, 0), pady=(8, 0)
         )
 
         search_row = ttk.Frame(adv)
-        search_row.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        ttk.Label(search_row, text="搜索模式：").pack(side="left")
+        # 跨满三列并 sticky=ew：两个分段按钮 fill/expand 撑到列尾，右缘与「浏览…」按钮列对齐
+        search_row.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        ttk.Label(search_row, text="搜索模式", style="Field.TLabel", width=11, anchor="w").pack(side="left")
         self.search_mode_var = tk.StringVar(value="embedded")
         ttk.Radiobutton(
-            search_row,
-            text="嵌入搜索页（纯前端，跨平台零依赖）",
-            value="embedded",
-            variable=self.search_mode_var,
-        ).pack(side="left", padx=(4, 14))
+            search_row, text="嵌入搜索页（纯前端，跨平台零依赖）",
+            value="embedded", variable=self.search_mode_var, style="SegNarrow.Toolbutton",
+        ).pack(side="left", fill="x", expand=True)
         ttk.Radiobutton(
-            search_row,
-            text="原生全文搜索（Windows，关联 CHM 可联合搜索）",
-            value="native",
-            variable=self.search_mode_var,
-        ).pack(side="left")
+            search_row, text="原生全文搜索（Windows，关联 CHM 可联合搜索）",
+            value="native", variable=self.search_mode_var, style="SegNarrow.Toolbutton",
+        ).pack(side="left", fill="x", expand=True, padx=(8, 0))
 
-        # 操作行：开始/取消互斥可用（_set_running 控制），打开输出目录依赖 last_output；
-        # 状态文字放右侧，与进度条形成「数字 + 条」的双反馈
-        actions = ttk.Frame(root)
-        actions.grid(row=3, column=0, sticky="ew", **pad)
-        self.start_btn = ttk.Button(actions, text="开始翻译", command=self._start)
+        # ---------- 操作行与进度 ----------
+        actions = ttk.Frame(top)
+        actions.grid(row=12, column=0, sticky="ew", pady=(12, 0))
+        self.start_btn = ttk.Button(actions, text="开始翻译", style="Accent.TButton", command=self._start)
         self.start_btn.pack(side="left")
         self.cancel_btn = ttk.Button(actions, text="取消", command=self._cancel, state="disabled")
-        self.cancel_btn.pack(side="left", padx=6)
+        self.cancel_btn.pack(side="left", padx=(10, 0))
         self.open_btn = ttk.Button(actions, text="打开输出目录", command=self._open_output, state="disabled")
-        self.open_btn.pack(side="left", padx=6)
+        self.open_btn.pack(side="left", padx=(8, 0))
         self.status_var = tk.StringVar(value="就绪")
-        ttk.Label(actions, textvariable=self.status_var).pack(side="right")
+        ttk.Label(actions, textvariable=self.status_var, style="Status.TLabel").pack(side="right")
 
-        self.progress = ttk.Progressbar(root, mode="determinate")
-        self.progress.grid(row=4, column=0, sticky="ew", **pad)
+        self.progress = ttk.Progressbar(top, mode="determinate")
+        self.progress.grid(row=13, column=0, sticky="ew", pady=(8, 0))
 
-        # 日志区：只读 Text + 滚动条，占满剩余高度（row weight=1），是长时间任务的
-        # 主要观察窗口；工具状态栏单独一行放最底部
-        log_frame = ttk.LabelFrame(root, text="日志", padding=4)
-        log_frame.grid(row=5, column=0, sticky="nsew", **pad)
-        root.rowconfigure(5, weight=1)
-        log_frame.columnconfigure(0, weight=1)
-        log_frame.rowconfigure(0, weight=1)
-        self.log_text = tk.Text(log_frame, height=14, state="disabled", wrap="word")
-        self.log_text.grid(row=0, column=0, sticky="nsew")
-        scroll = ttk.Scrollbar(log_frame, command=self.log_text.yview)
-        scroll.grid(row=0, column=1, sticky="ns")
-        self.log_text.configure(yscrollcommand=scroll.set)
-
-        # 工具状态栏
-        self.tools_var = tk.StringVar(value="正在检测解包/编译工具……")
-        ttk.Label(root, textvariable=self.tools_var, foreground="#555").grid(
-            row=6, column=0, sticky="w", padx=8
+        # ---------- 日志区（弱化面板；默认折叠隐藏，展开后占下窗格、可拖分隔条调高） ----------
+        log_card = tk.Frame(
+            bottom, bg=c["panel"], highlightbackground=c["border"],
+            highlightthickness=1, bd=0,
         )
+        log_card.grid(row=0, column=0, sticky="nsew", pady=(10, 0))
+        log_card.columnconfigure(0, weight=1)
+        log_card.rowconfigure(0, weight=1)
+        self.log_text = tk.Text(
+            # 请求高度只作最小下限（实际高度由窗格拉伸决定）；取 2 行让最小窗口下
+            # 展开日志也不会顶到设置区，默认展开高度由 _log_height 控制
+            log_card, height=2, state="disabled", wrap="word",
+            background=c["panel"], foreground=c["log_text"],
+            relief="flat", bd=0, highlightthickness=0,
+            padx=0, pady=0, spacing1=1, spacing3=1,
+            font=(family, 9),
+            selectbackground=c["accent_soft"], selectforeground=c["text"],
+            insertwidth=0,
+        )
+        self.log_text.grid(row=0, column=0, sticky="nsew", padx=(12, 4), pady=(8, 8))
+        scroll = ttk.Scrollbar(log_card, command=self.log_text.yview)
+        scroll.grid(row=0, column=1, sticky="ns", padx=(0, 8), pady=(8, 8))
+        self.log_text.configure(yscrollcommand=scroll.set)
+        self.log_text.tag_configure("head", foreground=c["accent"], font=(family, 9, "bold"))
+        self.log_text.tag_configure("ok", foreground=c["success"])
+        self.log_text.tag_configure("error", foreground=c["error"])
+        self.log_text.tag_configure("dim", foreground=c["muted"])
+
+        # ---------- 底部工具状态与日志区折叠箭头 ----------
+        footer_line = tk.Frame(root, height=1, bg=c["border"])
+        footer_line.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        footer = ttk.Frame(root)
+        footer.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        footer.columnconfigure(0, weight=1)
+        self.tools_var = tk.StringVar(value="正在检测解包/编译工具……")
+        ttk.Label(footer, textvariable=self.tools_var, style="Footer.TLabel").grid(
+            row=0, column=0, sticky="w"
+        )
+        # 日志隐藏时的小箭头：点击切换展开/折叠（▶ 折叠 / ▼ 展开）
+        self.log_toggle_var = tk.StringVar(value="▶ 运行日志")
+        self.log_toggle = tk.Label(
+            footer, textvariable=self.log_toggle_var, bg=c["bg"], fg=c["muted"],
+            font=(family, 8), cursor="hand2", padx=4,
+        )
+        self.log_toggle.grid(row=0, column=1, sticky="e")
+        self.log_toggle.bind("<Button-1>", lambda _e: self._toggle_log())
+        self.log_toggle.bind("<Enter>", lambda _e: self.log_toggle.configure(fg=c["accent"]))
+        self.log_toggle.bind("<Leave>", lambda _e: self.log_toggle.configure(fg=c["muted"]))
+
+        # 分组之间的细分隔线（放在对应分组之间，保持阅读节奏）
+        for row in (4, 8, 11):
+            line = tk.Frame(top, height=1, bg=c["border"])
+            line.grid(row=row, column=0, sticky="ew", pady=(11, 0))
 
     # ------------------------------------------------------------ 配置读写
 
@@ -316,18 +664,243 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------ 交互
 
+    def _list_line_height(self):
+        """列表每行像素高度：与 Listbox 实际行高一致，供手柄拖拽与自动填充共用。"""
+        line = tkfont.Font(font=self.pick_list.cget("font")).metrics("linespace") + 1
+        return max(line, 12)
+
+    def _rows_for_top_height(self, avail, min_rows=2, max_rows=40):
+        """计算让设置区总高度不超过 avail 时文件列表可用的行数。
+
+        设置区请求高度与列表行数呈线性关系（每行增加 line 像素），因此先从当前
+        请求高度反推不含列表的基础高度，再换算行数；下限 min_rows 保证列表始终
+        可见，上限 max_rows 防止异常情况下把窗口撑爆。
+        """
+        rows = int(self.pick_list.cget("height"))
+        line = self._list_line_height()
+        base = self._top_pane.winfo_reqheight() - rows * line
+        target = int((avail - base) // line)
+        return max(min_rows, min(max_rows, target))
+
+    def _set_list_rows(self, rows):
+        """设置列表显示行数；确有变化才配置，避免无谓重排。"""
+        if int(rows) != int(self.pick_list.cget("height")):
+            self.pick_list.configure(height=int(rows))
+
+    def _toggle_log(self):
+        """底部「运行日志」箭头：在折叠与展开日志区之间切换。"""
+        self._set_log_visible(not self._log_visible)
+
+    def _set_log_visible(self, visible):
+        """显示/隐藏日志区（下窗格）。
+
+        折叠时把日志窗格移出 PanedWindow：设置区独占全部高度，文件列表自动拉高填满，
+        底部只留一枚可点击的小箭头；展开时重新加入窗格，按记住的日志高度摆放分隔条，
+        列表行数自动收缩给日志让位。列表行数与日志高度互补，反复切换尺寸稳定。
+        """
+        if visible == self._log_visible or not hasattr(self, "paned"):
+            return
+        self.update_idletasks()
+        total = self.paned.winfo_height()
+        if total <= 1:
+            return
+        if visible:
+            self._fitting = True
+            try:
+                self._log_visible = True
+                self.log_toggle_var.set("▼ 运行日志")
+                # 折叠时上方设置区用固定高度撑满整格，加入下窗格前先恢复为自适应高度
+                self.paned.paneconfigure(self._top_pane, height=0)
+                self.paned.add(self._bottom_pane, minsize=90, stretch="always")
+                # 先显示列表手柄再算行数：手柄本身占 12px，必须计入设置区高度，
+                # 否则展开后设置区会比分隔条位置高出一截而被裁切
+                self._list_grip.grid()
+                self.update_idletasks()
+                want = max(120, min(self._log_height, max(total - 6 - 280, 120)))
+                y = total - 6 - want
+                # 列表收缩给日志让位（至少保留 3 行，避免展开后列表只剩一条缝）
+                self._set_list_rows(self._rows_for_top_height(y, min_rows=3))
+                self.update_idletasks()
+                top_req = self._top_pane.winfo_reqheight()
+                if y < top_req:
+                    y = top_req  # 窗口偏小时优先保证设置区完整，日志相应变矮
+                self._place_paned(y, min_top=top_req)
+            finally:
+                self._fitting = False
+        else:
+            self._fitting = True
+            try:
+                try:
+                    y = self.paned.sash_coord(0)[1]
+                    self._log_height = max(120, total - y - 6)
+                except Exception:
+                    pass
+                self.paned.forget(self._bottom_pane)
+                self._log_visible = False
+                self.log_toggle_var.set("▶ 运行日志")
+                self._list_grip.grid_remove()
+            finally:
+                self._fitting = False
+            self._fit_list_collapsed()
+
+    def _fit_list_collapsed(self):
+        """日志折叠时让列表行数跟随窗口高度变化，把多余纵向空间全部给文件列表。"""
+        if getattr(self, "_log_visible", False) or getattr(self, "_fitting", False):
+            return
+        if not hasattr(self, "paned") or not hasattr(self, "pick_list"):
+            return
+        self._fitting = True
+        try:
+            self.update_idletasks()
+            total = self.paned.winfo_height()
+            if total > 1:
+                self._set_list_rows(self._rows_for_top_height(total))
+                # 只剩一个窗格时 PanedWindow 不会自动撑满（会按请求高度显示），
+                # 需要显式把设置区高度设为整个窗格高度；展开日志时会重置回 0（自适应）
+                self.paned.paneconfigure(self._top_pane, height=total)
+                self.update_idletasks()
+        except Exception:
+            pass
+        finally:
+            self._fitting = False
+
+    def _on_paned_configure(self, event):
+        """窗口尺寸变化：日志折叠时重算列表行数；展开时防止设置区被裁切。"""
+        if getattr(self, "_fitting", False) or not hasattr(self, "pick_list"):
+            return
+        if not self._log_visible:
+            self._fit_list_collapsed()
+        else:
+            self._clamp_paned_expanded()
+
+    def _clamp_paned_expanded(self):
+        """日志展开时限制分隔条：日志至少留 90px，窗口过小时优先收缩列表行数。"""
+        if not self._log_visible or getattr(self, "_fitting", False):
+            return
+        if not hasattr(self, "paned") or len(self.paned.panes()) < 2:
+            return
+        self._fitting = True
+        try:
+            self.update_idletasks()
+            total = self.paned.winfo_height()
+            if total <= 1:
+                return
+            y = self.paned.sash_coord(0)[1]
+            limit = total - 6 - 90
+            if y > limit:
+                y = limit
+            top_req = self._top_pane.winfo_reqheight()
+            if y < top_req:
+                self._set_list_rows(self._rows_for_top_height(y, min_rows=3))
+                self.update_idletasks()
+                top_req = self._top_pane.winfo_reqheight()
+            if y < top_req:
+                y = top_req
+            self._place_paned(y, min_top=top_req)
+        except Exception:
+            pass
+        finally:
+            self._fitting = False
+
+    def _on_list_grip_press(self, event):
+        """记录列表高度拖拽起点：当前行数、分隔条位置与设置区所需高度。"""
+        if not self._log_visible:
+            return
+        try:
+            sash_y = self.paned.sash_coord(0)[1]
+        except Exception:
+            sash_y = 0
+        self._list_drag = {
+            "y": event.y_root,
+            "rows": int(self.pick_list.cget("height")),
+            "line": self._list_line_height(),
+            "sash_y": sash_y,
+            "req": self._top_pane.winfo_reqheight(),
+        }
+
+    def _on_list_grip_drag(self, event):
+        """拖动列表底部手柄：改变列表显示行数，并联动分隔条让日志区反向伸缩。"""
+        d = self._list_drag
+        if not d or not self._log_visible:
+            return
+        rows = d["rows"] + round((event.y_root - d["y"]) / d["line"])
+        rows = max(1, min(30, rows))
+        if rows == int(self.pick_list.cget("height")):
+            return
+        self.pick_list.configure(height=rows)
+        self.update_idletasks()
+        new_req = self._top_pane.winfo_reqheight()
+        self._place_paned(d["sash_y"] + (new_req - d["req"]), min_top=new_req)
+
+    def _place_paned(self, y, min_top=0):
+        """移动上下分隔条到 y（限制在合理范围内），并保证上方设置区不被裁切。"""
+        if not hasattr(self, "paned") or not self._log_visible:
+            return
+        if len(self.paned.panes()) < 2:
+            return
+        try:
+            self.update_idletasks()
+            total = self.paned.winfo_height()
+            if total <= 1:
+                return
+            # 下方日志区至少保留约 90px，避免被拖到看不见
+            target = max(min_top, min(int(y), max(total - 96, min_top)))
+            # PanedWindow 的两个坑：
+            # 1) 旧 minsize 大于目标位置时会拒绝把上方窗格缩回（例如从行数更多的在线面板切回本地面板），
+            #    所以先改 minsize 再放分隔条；
+            # 2) paneconfigure 引起的重排是排队的，紧随其后的 sash_place 会被这次重排覆盖，
+            #    因此先 update_idletasks 结算重排再放置，必要时再补一次。
+            self.paned.paneconfigure(self._top_pane, minsize=min_top)
+            self.update_idletasks()
+            self.paned.sash_place(0, 0, target)
+            self.update_idletasks()
+            if self.paned.sash_coord(0)[1] != target:
+                self.paned.sash_place(0, 0, target)
+        except Exception:
+            pass
+
+    def _sync_paned_initial(self):
+        """首次显示后：日志默认折叠，把可用高度都分给文件列表。"""
+        if not hasattr(self, "paned"):
+            return
+        self.update_idletasks()
+        if self._log_visible:
+            req = self._top_pane.winfo_reqheight()
+            self._place_paned(req, min_top=req)
+        else:
+            # 日志折叠时列表自动填满高度，列表手柄无需出现（展开日志后才显示）
+            self._list_grip.grid_remove()
+            self._fit_list_collapsed()
+
     def _toggle_engine(self):
         """按当前单选值显示/隐藏两套引擎配置面板。
 
         两套面板同时存在于布局中，用 grid_remove/grid 切换而不是销毁重建：
-        控件与输入值得以保留，切换无闪烁。
+        控件与输入值得以保留，切换无闪烁。日志展开时按设置区高度变化移动分隔条，
+        避免上方内容被裁切，同时保留用户已经拖出的日志高度；日志折叠时重算
+        列表行数，继续填满全部可用高度。
         """
+        had_paned = hasattr(self, "paned")
+        old_req = self._top_pane.winfo_reqheight() if had_paned else 0
+        old_sash = old_req
+        if had_paned and self._log_visible:
+            try:
+                old_sash = self.paned.sash_coord(0)[1]
+            except Exception:
+                old_sash = old_req
         if self.engine_var.get() == "openai":
             self.ollama_frame.grid_remove()
             self.openai_frame.grid()
         else:
             self.openai_frame.grid_remove()
             self.ollama_frame.grid()
+        if had_paned:
+            self.update_idletasks()
+            if self._log_visible:
+                new_req = self._top_pane.winfo_reqheight()
+                self._place_paned(old_sash + (new_req - old_req), min_top=new_req)
+            else:
+                self._fit_list_collapsed()
 
     def _on_source_mode(self):
         """切换来源模式时清空另一模式的选择，避免两种状态的语义混淆。"""
@@ -453,7 +1026,7 @@ class App(tk.Tk):
             parts.append("CHM 编译器：未找到（翻译完成后将保留源目录，可稍后手动打包）")
         native_ok, _native_detail = chm_ops.native_search_status()
         parts.append(f"原生全文搜索：{'可用' if native_ok else '不可用（将回退嵌入搜索页）'}")
-        self.events.put(("tools", "    |    ".join(parts)))
+        self.events.put(("tools", "   ·   ".join(parts)))
 
     def _fetch_models(self, manual=False):
         """从 Ollama /api/tags 拉取本机模型列表填充下拉框；失败时静默（服务可能未启动）。
@@ -779,10 +1352,31 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------ 杂项
 
+    @staticmethod
+    def _log_tag(msg):
+        """按日志内容挑选颜色标签：阶段标题、成功、失败、提示各有区分。"""
+        s = msg.strip()
+        if not s:
+            return ""
+        if s.startswith("=====") or s.startswith("任务：") or s.startswith("翻译完成"):
+            return "head"
+        if "失败" in s or "错误" in s or "Traceback" in s or "Exception" in s:
+            return "error"
+        if s.startswith("完成") or s.startswith("任务结束") or "已生成" in s:
+            return "ok"
+        if s.startswith("提示：") or s.startswith("搜索模式：") or s.startswith("输出根目录："):
+            return "dim"
+        return ""
+
     def log(self, msg):
-        """向只读日志区追加一行；先解锁 Text 写入再锁回，保证日志只读。"""
+        """向只读日志区追加一行；按内容着色，先解锁 Text 写入再锁回。"""
+        text = msg.rstrip() + "\n"
+        tag = self._log_tag(msg)
         self.log_text.configure(state="normal")
-        self.log_text.insert("end", msg.rstrip() + "\n")
+        if tag:
+            self.log_text.insert("end", text, tag)
+        else:
+            self.log_text.insert("end", text)
         self.log_text.see("end")
         self.log_text.configure(state="disabled")
 
