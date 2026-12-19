@@ -11,7 +11,9 @@ from __future__ import annotations
 import copy
 import os
 import queue
+import sys
 import threading
+import traceback
 import tkinter as tk
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
@@ -257,6 +259,30 @@ def apply_theme(root):
     return family
 
 
+def _clamp_window_size(screen_w, screen_h, content_w, pad_x):
+    """按屏幕可用区夹取窗口宽高与最小高度，返回 (win_w, win_h, min_h)。
+
+    可用区估算：宽度留 40px 给窗口边框，高度留 100px 给标题栏 + 任务栏 + 余量
+    （winfo_screenheight 含任务栏）。硬下限 560x480 保证极小屏下窗口仍可用。
+    min_h 不降到经验值 850 以下，避免设置区被裁切；屏幕更小时才让步。
+    """
+    avail_w = max(screen_w - 40, 560)
+    avail_h = max(screen_h - 100, 480)
+    win_w = min(content_w + pad_x * 2, avail_w)
+    win_h = min(920, avail_h)
+    min_h = min(850, avail_h)
+    return win_w, win_h, min_h
+
+
+def _should_follow_log(is_mapped, last_frac):
+    """日志是否应自动滚到末尾：未映射（折叠/最小化）时视为跟随；否则只在真正触底(1.0)时跟随。
+
+    阈值不再用 0.999：超长日志下末行占比可能小于千分之一，0.999 会把「未到底」
+    误判为到底，反而在用户上翻时把视图拉回末尾。
+    """
+    return (not is_mapped) or last_frac >= 1.0
+
+
 class App(tk.Tk):
     """主窗口：来源选择 → 引擎配置 → 批量翻译 → 日志/进度汇总 的单窗口应用。"""
 
@@ -387,6 +413,9 @@ class App(tk.Tk):
         pick_scroll = ttk.Scrollbar(list_row, command=self.pick_list.yview)
         pick_scroll.grid(row=0, column=1, sticky="ns")
         self.pick_list.configure(yscrollcommand=pick_scroll.set)
+        # Delete/BackSpace 删除选中项：运行中列表被禁用时由处理函数直接忽略
+        self.pick_list.bind("<Delete>", self._on_pick_delete)
+        self.pick_list.bind("<BackSpace>", self._on_pick_delete)
         # 列表底部可拖动手柄：上下拖动改变文件列表显示行数，日志区相应伸缩
         grip = tk.Frame(list_row, height=10, bg=c["bg"], cursor="sb_v_double_arrow")
         self._list_grip = grip
@@ -567,6 +596,10 @@ class App(tk.Tk):
         self.open_btn.pack(side="left", padx=(8, 0))
         self.status_var = tk.StringVar(value="就绪")
         ttk.Label(actions, textvariable=self.status_var, style="Status.TLabel").pack(side="right")
+        # 全局 Esc：仅在「取消」可用（任务运行中）时触发取消
+        self.bind("<Escape>", self._on_escape)
+        # 回车只在「开始翻译」按钮上等价于点击；Entry/Combobox 的回车语义不同，不做全局绑定
+        self.start_btn.bind("<Return>", self._on_start_return)
 
         self.progress = ttk.Progressbar(top, mode="determinate")
         self.progress.grid(row=13, column=0, sticky="ew", pady=(8, 0))
@@ -637,9 +670,12 @@ class App(tk.Tk):
         footer.grid_propagate(False)
         # 窗口宽度贴合内容：内容宽 + 左右留白，窗体的右边界就落在内容右边界附近；
         # 用户拉宽窗口时内容仍保持左对齐、右缘不变。
-        win_w = content_w + pad_x * 2
-        self.geometry(f"{win_w}x920")
-        self.minsize(win_w, 850)
+        # 小屏保护：默认尺寸可能超出可用屏幕（如 1366x768 笔记本），按屏幕夹取。
+        win_w, win_h, min_h = _clamp_window_size(
+            self.winfo_screenwidth(), self.winfo_screenheight(), content_w, pad_x
+        )
+        self.geometry(f"{win_w}x{win_h}")
+        self.minsize(win_w, min_h)
 
     # ------------------------------------------------------------ 配置读写
 
@@ -974,6 +1010,27 @@ class App(tk.Tk):
             else:
                 self.pick_info_var.set("尚未选择文件")
 
+    def _on_pick_delete(self, _event):
+        """列表内按 Delete/BackSpace：删除选中项；运行中（列表禁用）不响应。"""
+        if str(self.pick_list.cget("state")) == "disabled":
+            return "break"
+        selection = list(self.pick_list.curselection())
+        if not selection:
+            return "break"
+        # 文件夹模式下列表显示的是递归找到的 CHM，对应 _picked_found
+        target = (
+            self._picked_found if self.source_mode_var.get() == "folder" else self._picked_files
+        )
+        # 反序删除，避免下标因前面的删除而前移
+        for idx in reversed(selection):
+            if 0 <= idx < len(target):
+                del target[idx]
+        # 文件夹模式删空后清掉残留的目录路径，避免提示与状态仍指向旧文件夹
+        if self.source_mode_var.get() == "folder" and not self._picked_found:
+            self._picked_folder = ""
+        self._refresh_pick_list()
+        return "break"
+
     def _pick_source(self):
         """选择翻译来源；文件夹模式一次性递归扫描全部 CHM 并过滤输出/工作目录。
 
@@ -1107,6 +1164,9 @@ class App(tk.Tk):
             return
         self._save_from_ui()
         self.testing = True
+        # 测试期间禁用两枚测试按钮，防止连点造成并发测试
+        self.ollama_test_btn.configure(state="disabled")
+        self.openai_test_btn.configure(state="disabled")
         self.log("正在测试引擎连接……")
 
         def work():
@@ -1119,6 +1179,13 @@ class App(tk.Tk):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _restore_test_buttons(self):
+        """连接测试结束后恢复两枚测试按钮：翻译运行中仍保持禁用，避免状态冲突。"""
+        running = bool(self.worker and self.worker.is_alive())
+        state = "disabled" if running else "normal"
+        self.ollama_test_btn.configure(state=state)
+        self.openai_test_btn.configure(state=state)
+
     def _start(self):
         """入口分发：按来源模式交给文件/文件夹两条任务构建路径。"""
         if self.worker and self.worker.is_alive():
@@ -1130,9 +1197,22 @@ class App(tk.Tk):
 
     def _cancel(self):
         """置位取消标志；pipeline 在批次间隙轮询该标志，实现协作式取消。"""
+        if self.cancel.is_set():
+            return  # 已请求过取消：重复点击不再重复提示
         self.cancel.set()
+        self.cancel_btn.configure(state="disabled")  # 置位后立即禁用，避免重复请求
         self.status_var.set("正在取消……")
         self.log("已请求取消，等待当前批次结束……")
+
+    def _on_escape(self, _event):
+        """全局 Esc：仅在「取消」按钮可用（任务运行中）时触发取消。"""
+        if str(self.cancel_btn.cget("state")) != "disabled":
+            self._cancel()
+
+    def _on_start_return(self, _event):
+        """「开始翻译」按钮上的回车等价于点击；返回 break 避免类绑定重复触发。"""
+        self._start()
+        return "break"
 
     def _start_file_jobs(self):
         """文件模式：每本输出 <原名>_<语言代码>.chm 到各自所在目录。
@@ -1292,101 +1372,141 @@ class App(tk.Tk):
     def _poll_events(self):
         """每 100ms 排空事件队列并按 kind 分发；Tk 主循环的唯一消费者。
 
-        分发逻辑：log/progress/tools 直接刷控件；test_ok/test_fail 收尾连接测试、
-        成功后顺带刷新模型列表；models/models_fail 更新模型下拉框；batch_done
-        汇总三态（打包成功/已翻译未打包/失败）并按取消与否弹窗。
-        用 while get_nowait 一次性取空队列，避免事件积压造成界面滞后。
+        健壮性：单条事件的处理异常不能拖垮整个事件泵——逐事件捕获并写入运行
+        日志（.pyw 无控制台，否则完全不可见）；finally 中重排下一次轮询，窗口
+        已销毁时 after 会抛 TclError，捕获后静默停止。
         """
         try:
             while True:
                 kind, payload = self.events.get_nowait()
-                if kind == "log":
-                    self.log(payload)
-                elif kind == "progress":
-                    done, total, label = payload
-                    self.progress["maximum"] = max(total, 1)
-                    self.progress["value"] = done
-                    self.status_var.set(f"{done}/{total}  {label}")
-                elif kind == "tools":
-                    self.tools_var.set(payload)
-                elif kind == "test_ok":
-                    self.testing = False  # 解除防连点锁
-                    self.log("连接测试成功：" + payload)
-                    messagebox.showinfo("连接测试", payload)
-                    self._fetch_models(False)  # 服务已确认可达，顺带刷新模型列表
-                elif kind == "test_fail":
-                    self.testing = False
-                    self.log("连接测试失败：" + payload)
-                    messagebox.showerror("连接测试失败", payload)
-                elif kind == "models":
-                    self.ollama_model_combo.configure(values=payload)
-                    if not self.ollama_model_var.get().strip() and payload:
-                        # 当前未选模型时才自动选第一个，避免覆盖用户已手动选择的模型
-                        self.ollama_model_var.set(payload[0])
-                    self.log(f"Ollama 模型列表已更新（{len(payload)} 个）。")
-                elif kind == "models_fail":
-                    self.log("获取 Ollama 模型列表失败：" + payload)
-                elif kind == "batch_done":
-                    self._set_running(False)  # 先恢复控件可用，再弹出汇总
-                    self.progress["value"] = self.progress["maximum"]  # 拉满进度条，给用户「做完」的直观反馈
-                    results = payload.get("results") or []
-                    root = payload.get("root") or ""
-                    compiled = []   # 翻译并打包成功
-                    retained = []   # 翻译完成但未打包（无编译器）
-                    failed = []     # 失败或被取消
-                    for r in results:
-                        stats = r.get("stats")
-                        if stats and stats.get("compiled"):
-                            compiled.append(r)
-                        elif stats:
-                            retained.append(r)
-                        else:
-                            failed.append(r)
-                    done_ok = compiled + retained
-                    if done_ok:
-                        self.last_output = done_ok[-1]["output"]
-                        self.open_btn.configure(state="normal")
-                    lines = [f"共 {len(results)} 本：打包成功 {len(compiled)} 本"]
-                    if retained:
-                        lines.append(f"已翻译未打包 {len(retained)} 本")
-                    if failed:
-                        lines.append(f"失败 {len(failed)} 本")
-                    for r in failed:
-                        lines.append(f"  - {r['file']}：{r['error']}")
-                    notes = sorted(
-                        {
-                            r["stats"].get("compile_note")
-                            for r in compiled
-                            if r["stats"].get("compile_note")
-                        }
-                    )
-                    for note in notes:
-                        lines.append(f"\n提示：{note}")
-                    search_notes = sorted(
-                        {
-                            r["stats"].get("search_note")
-                            for r in compiled + retained
-                            if r["stats"].get("search_note")
-                        }
-                    )
-                    for note in search_notes:
-                        lines.append(f"\n搜索：{note}")
-                    if root:
-                        lines.append(f"\n输出目录：{root}")
-                    summary = "\n".join(lines)
-                    self.log("任务结束。" + summary.replace("\n", "；"))
-                    if self.cancel.is_set():
-                        self.status_var.set("已取消")
-                        messagebox.showwarning("任务已取消", summary)
-                    elif failed:
-                        self.status_var.set("完成（有失败）")
-                        messagebox.showwarning("翻译完成（有失败）", summary)
-                    else:
-                        self.status_var.set("完成")
-                        messagebox.showinfo("翻译完成", summary)
+                try:
+                    self._handle_event(kind, payload)
+                except Exception as exc:
+                    try:
+                        self.log(f"界面事件处理失败（{kind}）：{exc}")
+                    except Exception:
+                        pass  # 连日志都写不进去（如窗口已销毁）时只能静默
         except queue.Empty:
             pass
-        self._poll_id = self.after(100, self._poll_events)
+        finally:
+            try:
+                self._poll_id = self.after(100, self._poll_events)
+            except tk.TclError:
+                pass  # 窗口已销毁：轮询自然终止
+
+    def report_callback_exception(self, exc, val, tb):
+        """覆写 Tk 回调异常出口：写进运行日志；有 stderr 时再打印完整堆栈。
+
+        pythonw 下 sys.stderr 为 None，必须判断存在再打印，否则打印本身又会抛异常。
+        """
+        try:
+            self.log(f"界面回调异常：{val}")
+        except Exception:
+            pass
+        if sys.stderr is not None:
+            try:
+                # stderr 存在但已关闭/为异常流时，打印本身也可能抛错，不能让它逃出 Tk 回调
+                traceback.print_exception(exc, val, tb, file=sys.stderr)
+            except Exception:
+                pass
+
+    def _handle_event(self, kind, payload):
+        """按 kind 分发单条事件；从 _poll_events 抽出以便逐条捕获异常。
+
+        分发逻辑：log/progress/tools 直接刷控件；test_ok/test_fail 收尾连接测试、
+        成功后顺带刷新模型列表；models/models_fail 更新模型下拉框；batch_done
+        汇总三态（打包成功/已翻译未打包/失败）并按取消与否弹窗。
+        """
+        if kind == "log":
+            self.log(payload)
+        elif kind == "progress":
+            done, total, label = payload
+            self.progress["maximum"] = max(total, 1)
+            self.progress["value"] = done
+            # 取消中保留状态栏的「正在取消……」，不被后续进度事件覆盖
+            if not self.cancel.is_set():
+                self.status_var.set(f"{done}/{total}  {label}")
+        elif kind == "tools":
+            self.tools_var.set(payload)
+        elif kind == "test_ok":
+            self.testing = False  # 解除防连点锁
+            self._restore_test_buttons()  # 恢复两枚测试按钮
+            self.log("连接测试成功：" + payload)
+            messagebox.showinfo("连接测试", payload)
+            self._fetch_models(False)  # 服务已确认可达，顺带刷新模型列表
+        elif kind == "test_fail":
+            self.testing = False
+            self._restore_test_buttons()
+            self.log("连接测试失败：" + payload)
+            messagebox.showerror("连接测试失败", payload)
+        elif kind == "models":
+            self.ollama_model_combo.configure(values=payload)
+            if not self.ollama_model_var.get().strip() and payload:
+                # 当前未选模型时才自动选第一个，避免覆盖用户已手动选择的模型
+                self.ollama_model_var.set(payload[0])
+            self.log(f"Ollama 模型列表已更新（{len(payload)} 个）。")
+        elif kind == "models_fail":
+            self.log("获取 Ollama 模型列表失败：" + payload)
+        elif kind == "batch_done":
+            self._set_running(False)  # 先恢复控件可用，再弹出汇总
+            if not self.cancel.is_set():
+                # 拉满进度条，给用户「做完」的直观反馈；取消时保留实际完成比例
+                self.progress["value"] = self.progress["maximum"]
+            results = payload.get("results") or []
+            root = payload.get("root") or ""
+            compiled = []   # 翻译并打包成功
+            retained = []   # 翻译完成但未打包（无编译器）
+            failed = []     # 失败或被取消
+            for r in results:
+                stats = r.get("stats")
+                if stats and stats.get("compiled"):
+                    compiled.append(r)
+                elif stats:
+                    retained.append(r)
+                else:
+                    failed.append(r)
+            done_ok = compiled + retained
+            if done_ok:
+                self.last_output = done_ok[-1]["output"]
+                self.open_btn.configure(state="normal")
+            lines = [f"共 {len(results)} 本：打包成功 {len(compiled)} 本"]
+            if retained:
+                lines.append(f"已翻译未打包 {len(retained)} 本")
+            if failed:
+                lines.append(f"失败 {len(failed)} 本")
+            for r in failed:
+                lines.append(f"  - {r['file']}：{r['error']}")
+            notes = sorted(
+                {
+                    r["stats"].get("compile_note")
+                    for r in compiled
+                    if r["stats"].get("compile_note")
+                }
+            )
+            for note in notes:
+                lines.append(f"\n提示：{note}")
+            search_notes = sorted(
+                {
+                    r["stats"].get("search_note")
+                    for r in compiled + retained
+                    if r["stats"].get("search_note")
+                }
+            )
+            for note in search_notes:
+                lines.append(f"\n搜索：{note}")
+            if root:
+                lines.append(f"\n输出目录：{root}")
+            summary = "\n".join(lines)
+            self.log("任务结束。" + summary.replace("\n", "；"))
+            if self.cancel.is_set():
+                self.status_var.set("已取消")
+                messagebox.showwarning("任务已取消", summary)
+            elif failed:
+                self.status_var.set("完成（有失败）")
+                messagebox.showwarning("翻译完成（有失败）", summary)
+            else:
+                self.status_var.set("完成")
+                messagebox.showinfo("翻译完成", summary)
 
     def _set_running(self, running):
         """任务进行中的批量开关：禁用来源/设置类控件与配置测试入口，只留「取消」可用。
@@ -1424,6 +1544,10 @@ class App(tk.Tk):
             widget.configure(state=state)
         self.cancel_btn.configure(state="normal" if running else "disabled")
         self.lang_combo.configure(state="disabled" if running else "readonly")
+        # 「打开输出目录」独立于批量开关：运行中禁用；结束后仅在确有输出时可用
+        self.open_btn.configure(
+            state="disabled" if running or not self.last_output else "normal"
+        )
 
     # ------------------------------------------------------------ 杂项
 
@@ -1452,13 +1576,19 @@ class App(tk.Tk):
         text = msg.rstrip()
         tag = self._log_tag(msg)
         self.log_text.configure(state="normal")
+        # 插入前判断是否应跟随末尾：折叠/最小化时视为跟随，映射时只在真正触底才跟随，
+        # 用户上翻查看历史日志时不被强制拉回
+        at_bottom = _should_follow_log(
+            self.log_text.winfo_ismapped(), self.log_text.yview()[1]
+        )
         if self.log_text.index("end-1c") != "1.0":
             self.log_text.insert("end", "\n")
         if tag:
             self.log_text.insert("end", text, tag)
         else:
             self.log_text.insert("end", text)
-        self.log_text.see("end")
+        if at_bottom:
+            self.log_text.see("end")
         self.log_text.configure(state="disabled")
 
     def _log_clear(self):

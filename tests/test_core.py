@@ -29,6 +29,14 @@ from chm_translator.glossary import Glossary, load_glossary
 from chm_translator import chm_ops
 from chm_translator.langs import code_from_label, combo_labels, hhp_language
 
+try:  # 界面模块依赖 tkinter；缺该组件的环境跳过对应的纯函数测试
+    import tkinter  # noqa: F401
+except ImportError:  # pragma: no cover - 仅在无 tkinter 的环境触发
+    app_mod = None
+else:
+    # 先确认 tkinter 可用再导入 app：app 自身的导入错误不应被当成“无 tkinter”静默跳过
+    from chm_translator import app as app_mod
+
 
 class TokenizeTests(unittest.TestCase):
     def test_roundtrip(self):
@@ -766,6 +774,40 @@ class SettingsTests(unittest.TestCase):
                     self.assertEqual(s["target_lang"], "zh-CN")
             finally:
                 config_mod.config_path = orig
+
+
+@unittest.skipIf(app_mod is None, "环境缺少 tkinter，跳过界面纯函数测试")
+class UiHelperTests(unittest.TestCase):
+    """界面纯函数：窗口夹取与日志跟随判断（只导入模块，不创建 Tk 窗口）。"""
+
+    def test_clamp_window_small_screen(self):
+        # 1366x768 笔记本：高度按屏幕可用区（768-100=668）夹取
+        self.assertEqual(app_mod._clamp_window_size(1366, 768, 640, 18), (676, 668, 668))
+
+    def test_clamp_window_large_screen(self):
+        # 1920x1080：宽度贴合内容，高度取默认 920，最小高度保持经验值 850
+        self.assertEqual(app_mod._clamp_window_size(1920, 1080, 640, 18), (676, 920, 850))
+
+    def test_clamp_window_medium_screen(self):
+        # 1920x950：可用高 850 落在 850~920 之间，初始高度与最小高度同时收到 850
+        win_w, win_h, min_h = app_mod._clamp_window_size(1920, 950, 640, 18)
+        self.assertEqual((win_w, win_h, min_h), (676, 850, 850))
+        self.assertEqual(win_h, min_h)
+
+    def test_clamp_window_tiny_screen(self):
+        # 极小屏：不低于硬下限（宽 560 / 高 480），且全部为正
+        win_w, win_h, min_h = app_mod._clamp_window_size(500, 400, 640, 18)
+        self.assertEqual((win_w, win_h, min_h), (560, 480, 480))
+        for value in (win_w, win_h, min_h):
+            self.assertGreater(value, 0)
+
+    def test_follow_log(self):
+        # 未映射（折叠/最小化）视为跟随
+        self.assertTrue(app_mod._should_follow_log(False, 0.2))
+        # 映射时只在真正触底才跟随
+        self.assertTrue(app_mod._should_follow_log(True, 1.0))
+        self.assertFalse(app_mod._should_follow_log(True, 0.999))
+        self.assertFalse(app_mod._should_follow_log(True, 0.5))
 
 
 class PipelineRunTests(unittest.TestCase):
