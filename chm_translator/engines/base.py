@@ -355,8 +355,15 @@ class BaseEngine:
             out.append(cand if placeholder_ok(src, cand) else None)
         return out
 
-    def _translate_batch_once(self, texts, target_name, glossary_block=""):
-        """单次批量请求：一次 _chat + 一次 parse_numbered，不做任何重试。"""
+    def _translate_batch_once(self, texts, target_name, glossary_block="", _retry=True):
+        """单次批量请求：一次 _chat + 一次 parse_numbered，并做一次漏段补救。
+
+        漏段补救（_retry 仅首轮启用，避免递归放大请求数）：
+        - 大面积漏段（过半且批大于 6 段）：多半是模型在长批次里丢失编号，
+          对半拆开各重试一次——请求数远少于逐段；
+        - 少量漏段（≥3 段）：缺失段合成一小批重试一次，成功即合并。
+        剩余缺失项保持 None，由流水线逐段兜底。
+        """
         self._check_cancel()
         system = build_system_prompt(target_name, glossary_block)
         user = build_user_prompt(texts)
@@ -368,13 +375,26 @@ class BaseEngine:
             single = strip_fences(raw)
             if single and len(single) <= max(500, len(texts[0]) * 6):
                 parts = [self._postprocess(single) or None]
-        if len(texts) > 1 and all(p is None for p in parts):
-            # 完全不按编号输出：降级为逐段翻译（对纯 MT 模型更可靠）
-            out = []
-            for one in texts:
-                result = self.translate_batch([one], target_name, glossary_block)
-                out.append(result[0] if result else None)
-            return out
+        if _retry and len(texts) > 1:
+            missing = [i for i, p in enumerate(parts) if p is None]
+            if missing and len(missing) * 2 > len(texts) and len(texts) > 6:
+                mid = len(texts) // 2
+                out = []
+                for chunk in (texts[:mid], texts[mid:]):
+                    out.extend(
+                        self._translate_batch_once(
+                            chunk, target_name, glossary_block, _retry=False
+                        )
+                    )
+                return out
+            if len(missing) >= 3:
+                subset = [texts[i] for i in missing]
+                retried = self._translate_batch_once(
+                    subset, target_name, glossary_block, _retry=False
+                )
+                for i, val in zip(missing, retried):
+                    if val is not None:
+                        parts[i] = val
         return [self._postprocess(p) if p else None for p in parts]
 
     def _retry_placeholders(self, texts, values, target_name, glossary_block):

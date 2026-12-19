@@ -309,6 +309,68 @@ class PlaceholderRetryTests(unittest.TestCase):
         self.assertNotIn("【1】", values[0])
 
 
+class BatchRecoveryTests(unittest.TestCase):
+    """批量协议漏段补救：先拆半/小批重试，请求数远少于逐段。"""
+
+    class LongBatchDropEngine(BaseEngine):
+        """模拟长批次丢编号的模型：超过 limit 段就完全不按编号输出。"""
+
+        label = "longdrop"
+
+        def __init__(self, limit=8):
+            super().__init__({})
+            self.limit = limit
+            self.sizes = []
+
+        def _chat(self, system, user):
+            lines = [ln for ln in user.splitlines() if ln.strip()]
+            self.sizes.append(len(lines))
+            if len(lines) > self.limit:
+                return "完全不符合编号协议的输出"
+            out = []
+            for i, ln in enumerate(lines):
+                text = re.sub(r"^【\d+】", "", ln)
+                out.append(f"【{i + 1}】译：{text}")
+            return "\n".join(out)
+
+    class PartialDropEngine(BaseEngine):
+        """首次漏掉指定下标段落的编号，之后正常输出。"""
+
+        label = "partialnum"
+
+        def __init__(self):
+            super().__init__({})
+            self.calls = 0
+
+        def _chat(self, system, user):
+            self.calls += 1
+            lines = [ln for ln in user.splitlines() if ln.strip()]
+            out = []
+            for i, ln in enumerate(lines):
+                if self.calls == 1 and i in (2, 6, 8):
+                    continue
+                text = re.sub(r"^【\d+】", "", ln)
+                out.append(f"【{i + 1}】译：{text}")
+            return "\n".join(out)
+
+    def test_long_batch_splits_instead_of_per_segment(self):
+        eng = self.LongBatchDropEngine(limit=8)
+        texts = [f"segment {i}" for i in range(14)]
+        values = eng.translate_batch(texts, "简体中文")
+        # 1 次整批 + 2 次半批，而不是 1 次整批 + 14 次逐段
+        self.assertEqual(eng.sizes, [14, 7, 7])
+        self.assertEqual(len(values), 14)
+        self.assertTrue(all(v is not None for v in values))
+
+    def test_partial_drop_retries_missing_as_one_batch(self):
+        eng = self.PartialDropEngine()
+        texts = [f"segment {i}" for i in range(10)]
+        values = eng.translate_batch(texts, "简体中文")
+        self.assertEqual(eng.calls, 2)
+        self.assertEqual(len(values), 10)
+        self.assertTrue(all(v is not None for v in values))
+
+
 class GlossaryTests(unittest.TestCase):
     def test_load_and_exact(self):
         with tempfile.TemporaryDirectory() as tmp:
