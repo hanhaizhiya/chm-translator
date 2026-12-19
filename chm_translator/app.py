@@ -268,8 +268,8 @@ class App(tk.Tk):
         """
         super().__init__()
         self.title("CHM 翻译助手")
-        self.geometry("980x920")
-        self.minsize(880, 850)  # 下限保证设置区不被裁切、日志区仍留出数行
+        # 窗口尺寸在 _build_ui 末尾按内容实际宽度设定：宽度随术语表行宽收紧，
+        # 避免右侧留出大片空白；下限高度保证设置区不被裁切、日志区仍留出数行
         self._font_family = apply_theme(self)  # 先套主题与样式，再构建控件
         try:
             self._icon = tk.PhotoImage(data=APP_ICON_PNG)
@@ -326,7 +326,8 @@ class App(tk.Tk):
             sashrelief="flat", sashpad=0, bd=0,
             sashcursor="sb_v_double_arrow", opaqueresize=True,
         )
-        self.paned.grid(row=0, column=0, sticky="nsew")
+        # 宽度由 _build_ui 末尾按术语表行宽度统一设定，sticky 用 nsw 只纵向拉伸、不横向撑满
+        self.paned.grid(row=0, column=0, sticky="nsw")
         top = ttk.Frame(self.paned)
         bottom = ttk.Frame(self.paned)
         # 日志区默认隐藏：启动时只把设置区放进 PanedWindow，设置区独占全部高度，
@@ -427,62 +428,62 @@ class App(tk.Tk):
         # 本地/在线两套连接配置同处一行区域：grid_remove 只是隐藏而非销毁，
         # 切换引擎时无需重建控件，已有输入内容也能保留
         self.ollama_frame = ttk.Frame(top)
-        self.ollama_frame.grid(row=7, column=0, sticky="ew", pady=(10, 0))
-        self.ollama_frame.columnconfigure(1, weight=1)
+        self.ollama_frame.grid(row=7, column=0, sticky="w", pady=(10, 0))
         self.glossary_var = tk.StringVar()
         self.ollama_url_var = tk.StringVar()
         self.ollama_model_var = tk.StringVar()
         ttk.Label(self.ollama_frame, text="服务地址", style="Field.TLabel", width=11, anchor="w").grid(
             row=0, column=0, sticky="w", padx=(0, 10)
         )
-        ttk.Entry(self.ollama_frame, textvariable=self.ollama_url_var).grid(
-            row=0, column=1, sticky="ew"
+        # 输入框宽度与术语表输入框一致（width=56）；下拉框 width 计入箭头，取 54 得到同宽 412px
+        ttk.Entry(self.ollama_frame, textvariable=self.ollama_url_var, width=56).grid(
+            row=0, column=1, sticky="w"
         )
-        # 两个操作按钮放在同一列（各自对应一行输入），sticky=ew 让二者等宽、左右边缘对齐
+        # 操作按钮列与术语表「浏览…」按钮列同起点同宽，右缘自然对齐
         ttk.Button(self.ollama_frame, text="测试连接", command=self._test_engine).grid(
-            row=0, column=2, sticky="ew", padx=(10, 0)
+            row=0, column=2, sticky="w", padx=(6, 0)
         )
         ttk.Label(self.ollama_frame, text="模型", style="Field.TLabel", width=11, anchor="w").grid(
             row=1, column=0, sticky="w", padx=(0, 10), pady=(6, 0)
         )
         self.ollama_model_combo = ttk.Combobox(
-            self.ollama_frame, textvariable=self.ollama_model_var
+            self.ollama_frame, textvariable=self.ollama_model_var, width=54
         )
-        self.ollama_model_combo.grid(row=1, column=1, sticky="ew", pady=(6, 0))
+        self.ollama_model_combo.grid(row=1, column=1, sticky="w", pady=(6, 0))
         self.refresh_btn = ttk.Button(
             self.ollama_frame, text="刷新列表",
             command=lambda: self._fetch_models(True),
         )
-        self.refresh_btn.grid(row=1, column=2, sticky="ew", padx=(10, 0), pady=(6, 0))
+        self.refresh_btn.grid(row=1, column=2, sticky="w", padx=(6, 0), pady=(6, 0))
 
         # 在线 API 用预设下拉 + 可编辑：预设覆盖常见模型，手输则支持任意兼容接口的自定义模型
         self.openai_frame = ttk.Frame(top)
-        self.openai_frame.grid(row=7, column=0, sticky="ew", pady=(10, 0))
-        self.openai_frame.columnconfigure(1, weight=1)
+        self.openai_frame.grid(row=7, column=0, sticky="w", pady=(10, 0))
         self.openai_url_var = tk.StringVar()
         self.openai_key_var = tk.StringVar()
         self.openai_model_var = tk.StringVar()
         ttk.Label(self.openai_frame, text="接口地址", style="Field.TLabel", width=11, anchor="w").grid(
             row=0, column=0, sticky="w", padx=(0, 10)
         )
-        ttk.Entry(self.openai_frame, textvariable=self.openai_url_var).grid(
-            row=0, column=1, sticky="ew"
+        ttk.Entry(self.openai_frame, textvariable=self.openai_url_var, width=56).grid(
+            row=0, column=1, sticky="w"
         )
         ttk.Label(self.openai_frame, text="API Key", style="Field.TLabel", width=11, anchor="w").grid(
             row=1, column=0, sticky="w", padx=(0, 10), pady=(6, 0)
         )
-        ttk.Entry(self.openai_frame, textvariable=self.openai_key_var, show="*").grid(
-            row=1, column=1, sticky="ew", pady=(6, 0)
+        ttk.Entry(self.openai_frame, textvariable=self.openai_key_var, show="*", width=56).grid(
+            row=1, column=1, sticky="w", pady=(6, 0)
         )
         ttk.Label(self.openai_frame, text="模型", style="Field.TLabel", width=11, anchor="w").grid(
             row=2, column=0, sticky="w", padx=(0, 10), pady=(6, 0)
         )
         self.openai_model_combo = ttk.Combobox(
-            self.openai_frame, textvariable=self.openai_model_var, values=OPENAI_MODEL_PRESETS
+            self.openai_frame, textvariable=self.openai_model_var, values=OPENAI_MODEL_PRESETS,
+            width=54,
         )
-        self.openai_model_combo.grid(row=2, column=1, sticky="ew", pady=(6, 0))
+        self.openai_model_combo.grid(row=2, column=1, sticky="w", pady=(6, 0))
         ttk.Button(self.openai_frame, text="测试连接", command=self._test_engine).grid(
-            row=0, column=2, sticky="ew", padx=(10, 0)
+            row=0, column=2, sticky="w", padx=(6, 0)
         )
 
         # ---------- 高级选项 ----------
@@ -588,15 +589,15 @@ class App(tk.Tk):
         self.log_text.tag_configure("dim", foreground=c["muted"])
 
         # ---------- 底部工具状态与日志区折叠箭头 ----------
+        # 分隔线与底部行也限制到内容右边界（与列表、日志同宽），右侧留白不画线
         footer_line = tk.Frame(root, height=1, bg=c["border"])
-        footer_line.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        footer_line.grid(row=1, column=0, sticky="w", pady=(8, 0))
         footer = ttk.Frame(root)
-        footer.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        footer.grid(row=2, column=0, sticky="w", pady=(6, 0))
         footer.columnconfigure(0, weight=1)
         self.tools_var = tk.StringVar(value="正在检测解包/编译工具……")
-        ttk.Label(footer, textvariable=self.tools_var, style="Footer.TLabel").grid(
-            row=0, column=0, sticky="w"
-        )
+        self._tools_label = ttk.Label(footer, textvariable=self.tools_var, style="Footer.TLabel")
+        self._tools_label.grid(row=0, column=0, sticky="w")
         # 日志隐藏时的小箭头：点击切换展开/折叠（▶ 折叠 / ▼ 展开）
         self.log_toggle_var = tk.StringVar(value="▶ 运行日志")
         self.log_toggle = tk.Label(
@@ -612,6 +613,25 @@ class App(tk.Tk):
         for row in (4, 8, 11):
             line = tk.Frame(top, height=1, bg=c["border"])
             line.grid(row=row, column=0, sticky="ew", pady=(11, 0))
+
+        # ---------- 统一内容右边界 ----------
+        # 以高级选项里术语表行（标签 + 输入框 + 浏览按钮）的总宽度为基准，把设置区、文件列表、
+        # 日志区与底部状态行都限制到同一宽度：右侧超出部分保持空白，而不是被控件拉伸占满。
+        self.update_idletasks()
+        content_w = adv.winfo_reqwidth()
+        self._content_w = content_w
+        self.paned.configure(width=content_w)
+        footer_line.configure(width=content_w)
+        footer.configure(
+            width=content_w,
+            height=max(self._tools_label.winfo_reqheight(), self.log_toggle.winfo_reqheight()),
+        )
+        footer.grid_propagate(False)
+        # 窗口宽度贴合内容：内容宽 + 左右留白，窗体的右边界就落在内容右边界附近；
+        # 用户拉宽窗口时内容仍保持左对齐、右缘不变。
+        win_w = content_w + pad_x * 2
+        self.geometry(f"{win_w}x920")
+        self.minsize(win_w, 850)
 
     # ------------------------------------------------------------ 配置读写
 
