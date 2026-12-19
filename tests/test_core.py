@@ -457,6 +457,54 @@ class CharsetTests(unittest.TestCase):
         self.assertEqual(codec, "utf-8")
         self.assertIn('charset="utf-8"', out.decode("utf-8"))
 
+    def test_encode_html_ansi_for_native_search(self):
+        # 原生全文搜索要求页面按系统 ANSI 写回，否则 hhc 的索引按 ANSI
+        # 解释 UTF-8 字节，中文标题/正文会变成乱码。
+        if sys.platform != "win32":
+            self.skipTest("原生全文搜索仅 Windows")
+        name, _candidates = textproc.ansi_encoding()
+        if name != "gbk":
+            self.skipTest("当前系统 ANSI 不是中文代码页")
+        text = (
+            '<html><head><meta http-equiv="Content-Type" '
+            'content="text/html; charset=utf-8"><title>确认规则</title>'
+            "</head><body>告警条件</body></html>"
+        )
+        out, codec, ok = textproc.encode_html_ansi(text, "utf-8")
+        self.assertTrue(ok)
+        self.assertIn(codec, ("mbcs", "gb18030"))
+        decoded = out.decode("gb18030")
+        self.assertIn("确认规则", decoded)
+        self.assertIn("告警条件", decoded)
+        self.assertIn("charset=gbk", decoded)
+        self.assertNotIn("charset=utf-8", decoded)
+
+    def test_encode_html_ansi_xml_decl_synced(self):
+        text = (
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<html><head><meta charset="utf-8"></head>'
+            '<body>确认</body></html>'
+        )
+        synced = textproc._set_charset(text, "gbk")
+        self.assertIn('encoding="gbk"', synced)
+        self.assertIn('charset="gbk"', synced)
+
+    def test_encode_html_ansi_fallback_utf8(self):
+        # 没有任何可用 ANSI 编码时退回 UTF-8，并告知调用方 ansi_ok=False
+        orig = textproc.ansi_encoding
+        textproc.ansi_encoding = lambda: ("gbk", ("no-such-codec",))
+        try:
+            text = (
+                '<html><head><meta charset="utf-8"></head>'
+                "<body>确认</body></html>"
+            )
+            out, codec, ok = textproc.encode_html_ansi(text, "utf-8")
+        finally:
+            textproc.ansi_encoding = orig
+        self.assertFalse(ok)
+        self.assertEqual(codec, "utf-8")
+        self.assertIn('charset="utf-8"', out.decode("utf-8"))
+
     def test_utf16_bom_decode(self):
         raw = '<html><body>目录</body></html>'
         data = raw.encode("utf-16")

@@ -427,8 +427,21 @@ class Pipeline:
                     f"{len(failed_srcs)} 条失败，缓存命中 {len(cache_hits)} 条"
                 )
 
+            # 编译器与搜索模式需在渲染前确定：原生全文搜索的索引按系统 ANSI
+            # 解释 HTML 字节，页面必须按 ANSI 写回；嵌入模式保持原编码
+            comp_kind, compiler = chm_ops.find_compiler(
+                self.settings.get("compiler_path", "")
+            )
+            mode, search_note = resolve_search_mode(self.settings, comp_kind)
+            stats["search_mode"] = mode
+            stats["search_note"] = search_note
+            self.log(f"搜索模式：{'原生全文搜索' if mode == 'native' else '嵌入搜索页'}")
+            if search_note:
+                self.log(search_note)
+
             # ---- 阶段 3：渲染并写回各文件 ----
             # 渲染 = 把译文按原 token 对位替换回 HTML/TOC 结构；纯内存操作
+            ansi_fail = []
             for index, rec in enumerate(records):
                 self._check_cancel()
                 values = [resolved.get(u.source) for u in rec["units"]]
@@ -443,7 +456,16 @@ class Pipeline:
                     new_html, render_failed = textproc.render(
                         rec["tokens"], rec["units"], values
                     )
-                    out, _ = textproc.encode_html(new_html, rec["codec"])
+                    if mode == "native":
+                        # 原生全文搜索：按系统 ANSI 写回并同步 meta charset，
+                        # 否则 hhc 会把 UTF-8 中文索引成乱码
+                        out, _codec, ansi_ok = textproc.encode_html_ansi(
+                            new_html, rec["codec"]
+                        )
+                        if not ansi_ok:
+                            ansi_fail.append(rec["rel"])
+                    else:
+                        out, _ = textproc.encode_html(new_html, rec["codec"])
                 with open(rec["path"], "wb") as f:
                     f.write(out)
                 units_n = len(rec["units"])
@@ -463,15 +485,15 @@ class Pipeline:
 
             self._check_cancel()
             out_title = title.strip() or stem
-            comp_kind, compiler = chm_ops.find_compiler(
-                self.settings.get("compiler_path", "")
-            )
-            mode, search_note = resolve_search_mode(self.settings, comp_kind)
-            stats["search_mode"] = mode
-            stats["search_note"] = search_note
-            self.log(f"搜索模式：{'原生全文搜索' if mode == 'native' else '嵌入搜索页'}")
-            if search_note:
-                self.log(search_note)
+            if mode == "native" and ansi_fail:
+                warn = (
+                    f"{len(ansi_fail)} 个页面含系统 ANSI 无法表示的字符，已保持 UTF-8；"
+                    "原生全文搜索对这些页面的结果可能乱码，建议改用嵌入搜索页。"
+                )
+                stats["search_note"] = (
+                    f"{stats['search_note']}；{warn}" if stats["search_note"] else warn
+                )
+                self.log(warn)
             if mode == "native":
                 # 原生全文搜索：不生成/注入 search.html，由 hhc 生成 /$FIftiMain 索引；
                 # 同目录关联输出 CHM 通过 [MERGE FILES] 互相联合搜索

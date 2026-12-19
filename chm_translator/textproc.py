@@ -38,6 +38,8 @@ PARAM_VALUE_RE = re.compile(r"""(?is)\bvalue\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 # meta charset 声明的编码名 -> 实际使用的等效编码（如 gb2312/gbk/cp936 都统一到 gb18030）
 CHARSET_RE = re.compile(r"""(?is)(charset\s*=\s*["']?)([A-Za-z0-9_\-]+)""")
+# XML 声明里的 encoding 也要同步，避免页面被 XML 声明按旧编码解码
+XML_ENC_RE = re.compile(r"""(?is)(<\?xml[^>]*encoding\s*=\s*["'])([^"']+)(["'])""")
 CODEC_FIX = {
     "gb2312": "gb18030",
     "gbk": "gb18030",
@@ -544,23 +546,86 @@ def decode_toc(data):
     return data.decode("latin-1"), "latin-1"
 
 
+def _set_charset(text, name):
+    """把页面声明的 charset / XML encoding 改成 name；没有声明时补一个 meta。
+
+    只改第一处 charset（正常文档只有一处 meta 声明），避免误改正文里的
+    “charset=” 字样；XML 声明单独同步，防止查看器按旧编码解码。
+    """
+    new = CHARSET_RE.sub(lambda m: m.group(1) + name, text, count=1)
+    new = XML_ENC_RE.sub(lambda m: m.group(1) + name + m.group(3), new, count=1)
+    if not CHARSET_RE.search(new):
+        m = re.search(r"(?is)<head\b[^>]*>", new)
+        if m:
+            new = new[: m.end()] + f'<meta charset="{name}">' + new[m.end():]
+    return new
+
+
+# 系统 ANSI 代码页 -> (HTML charset 名, 依次尝试的 Python 编码)
+# 原生全文搜索（hhc.exe/itcc.dll）按系统 ANSI 代码页解释 HTML 字节建索引，
+# 不识别 UTF-8 meta；中文页面若写成 UTF-8，索引里的标题/正文会变成 GBK 乱码。
+_ANSI_CODECS = {
+    932: ("shift_jis", ("mbcs",)),
+    936: ("gbk", ("mbcs", "gb18030")),
+    949: ("euc-kr", ("mbcs",)),
+    950: ("big5", ("mbcs",)),
+}
+for _cp in range(1250, 1259):
+    _ANSI_CODECS[_cp] = (f"windows-{_cp}", ("mbcs",))
+
+
+def ansi_encoding():
+    """返回 (charset 名, 候选编码元组)；非 Windows 或未知代码页返回 (None, ())。
+
+    936（中文）额外允许 gb18030 兜底：它与 GBK 对常用汉字字节相同，
+    能覆盖少量 GBK 无法表示的字符，避免整页退回 UTF-8 导致搜索乱码。
+    """
+    try:
+        import ctypes
+
+        acp = int(ctypes.windll.kernel32.GetACP())
+    except Exception:
+        return None, ()
+    return _ANSI_CODECS.get(acp, (None, ()))
+
+
+def encode_html_ansi(text, codec):
+    """原生全文搜索模式专用：按系统 ANSI 写回页面并同步 charset 声明。
+
+    返回 (bytes, 实际编码, ansi_ok)：
+    - ansi_ok=True：已按系统 ANSI（或中文环境下的 gb18030）编码，原生索引可正确读取；
+    - ansi_ok=False：页面含 ANSI/gb18030 都无法表示的字符，只能退回原编码逻辑
+      （通常是 UTF-8）；该页的原生搜索索引可能乱码，由调用方提示用户。
+    """
+    name, candidates = ansi_encoding()
+    for cand in candidates:
+        label = name if cand == "mbcs" else cand
+        # 先同步 meta 再编码，避免同一页编码两次；只有成功才采用
+        candidate = _set_charset(text, label)
+        try:
+            data = candidate.encode(cand)
+        except (UnicodeEncodeError, LookupError):
+            continue
+        return data, cand, True
+    out, used = encode_html(text, codec)
+    return out, used, False
+
+
 def encode_html(text, codec):
     """尽量保持原编码；译文超出编码范围时改用 UTF-8 并同步 meta。
 
     优先按原编码写回（保住 GBK/Big5 等页面声明）；若新译文含原编码
     无法表示的字符（如生僻字、俄语），则改写为 UTF-8，并同步更新
     <meta charset> 声明，避免浏览器按旧编码解码导致乱码。
+
+    原生全文搜索模式不要直接调用本函数，改用 encode_html_ansi：
+    hhc.exe 的原生索引按系统 ANSI 解释字节，UTF-8 中文会索引成乱码。
     """
     try:
         return text.encode(codec), codec
     except (UnicodeEncodeError, LookupError):
         pass
-    text = CHARSET_RE.sub(lambda m: m.group(1) + "utf-8", text, count=1)
-    if not CHARSET_RE.search(text):
-        m = re.search(r"(?is)<head\b[^>]*>", text)
-        if m:
-            text = text[: m.end()] + '<meta charset="utf-8">' + text[m.end():]
-    return text.encode("utf-8", "replace"), "utf-8"
+    return _set_charset(text, "utf-8").encode("utf-8", "replace"), "utf-8"
 
 
 def encode_toc(text, codec):
