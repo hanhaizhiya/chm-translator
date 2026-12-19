@@ -373,7 +373,15 @@ class Pipeline:
         if self.glossary and self.glossary.table:
             self.log(f"已加载术语表：{len(self.glossary.table)} 条")
         self.cache = TranslationCache(cache_path()) if self.settings["use_cache"] else None
-        self.engine = create_engine(self.settings, self.cancel)
+        try:
+            self.engine = create_engine(self.settings, self.cancel)
+        except Exception:
+            # 引擎创建失败（如在线引擎缺 Key）发生在 try/finally 之外，
+            # 需手动关闭已打开的缓存连接，避免 SQLite 句柄泄漏
+            if self.cache:
+                self.cache.close()
+                self.cache = None
+            raise
 
         stats = {
             "files": total,

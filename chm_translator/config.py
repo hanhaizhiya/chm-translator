@@ -45,9 +45,12 @@ def _merge(base, override):
 
     用户配置文件只覆盖写过的键，没写的键继续沿用 DEFAULTS——
     以后新增默认项时，老配置文件无需迁移也能生效。
+    override 不是 dict（比如被写成数组/字符串）时直接返回默认副本。
     """
     out = copy.deepcopy(base)
-    for key, value in (override or {}).items():
+    if not isinstance(override, dict):
+        return out
+    for key, value in override.items():
         if isinstance(value, dict) and isinstance(out.get(key), dict):
             out[key] = _merge(out[key], value)
         else:
@@ -94,8 +97,8 @@ def cache_path():
 class Settings:
     """dict 风格的配置容器。
 
-    持有合并后的完整配置；写回 json 时只保存用户实际改过的键
-    （通过 data 引用保存，DEFAULTS 不在其中）。
+    持有合并后的完整配置（DEFAULTS 的深拷贝 + 用户覆盖项）；
+    写回 json 时保存完整配置，修改只作用于 data，不会污染 DEFAULTS。
     """
 
     def __init__(self, data=None):
@@ -111,13 +114,13 @@ class Settings:
         return self.data.get(key, default)
 
     def save(self):
-        """把配置写回 config.json（ensure_ascii=False 保留中文可读）。"""
+        """把完整配置写回 config.json（ensure_ascii=False 保留中文可读）。"""
         with open(config_path(), "w", encoding="utf-8") as f:
             json.dump(self.data, f, ensure_ascii=False, indent=2)
 
     @classmethod
     def load(cls):
-        """读配置；文件缺失或损坏时静默回退到全默认值，不让程序起不来。"""
+        """读配置；文件缺失、损坏或不是 JSON 对象时静默回退到全默认值，不让程序起不来。"""
         try:
             with open(config_path(), encoding="utf-8") as f:
                 return cls(json.load(f))

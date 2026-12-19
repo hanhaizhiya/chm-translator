@@ -42,6 +42,18 @@ class TokenizeTests(unittest.TestCase):
         self.assertEqual("".join(t.raw for t in tokens), html)
         self.assertEqual(tokens[0].name, "img")
 
+    def test_raw_text_lt_does_not_swallow_close(self):
+        # script/pre 内的无空格 <（如 i<n、a<b）不能把闭合标签吞掉，
+        # 否则该页后面的正文会整体漏翻
+        for html in (
+            "<script>for(var i=0;i<n;i++){}</script><p>Hello world</p>",
+            "<pre>if (a<b) {}</pre><p>Hello world</p>",
+        ):
+            tokens = textproc.tokenize(html)
+            self.assertEqual("".join(t.raw for t in tokens), html)
+            units = textproc.build_units(tokens)
+            self.assertEqual([u.source for u in units], ["Hello world"])
+
 
 class UnitTests(unittest.TestCase):
     def test_paragraph_placeholders(self):
@@ -95,6 +107,13 @@ class UnitTests(unittest.TestCase):
     def test_skip_already_target(self):
         self.assertTrue(textproc.looks_already_target("这是一个中文段落", "zh-CN"))
         self.assertFalse(textproc.looks_already_target("This is English", "zh-CN"))
+
+    def test_skip_already_target_script_variant(self):
+        # 简体/繁体互转时不能把对方字形当成“已是目标语言”整篇跳过
+        self.assertFalse(textproc.looks_already_target("这是一个中文段落", "zh-TW"))
+        self.assertFalse(textproc.looks_already_target("這是一個中文段落", "zh-CN"))
+        self.assertTrue(textproc.looks_already_target("這是一個中文段落", "zh-TW"))
+        self.assertTrue(textproc.looks_already_target("这是一个中文段落", "zh-CN"))
 
 
 class TocTests(unittest.TestCase):
@@ -213,6 +232,28 @@ class PlaceholderRetryTests(unittest.TestCase):
         self.assertFalse(placeholder_ok("Click {{1}}OK{{2}}.", values[0]))
         self.assertGreaterEqual(eng.calls, 2)
 
+    def test_single_fallback_strips_number_prefix(self):
+        # 逐段兜底请求仍按【1】编号协议发送，避免模型输出的【1】残留在译文里
+        class NumberedEngine(BaseEngine):
+            label = "numbered"
+
+            def __init__(self):
+                super().__init__({})
+                self.calls = 0
+
+            def _chat(self, system, user):
+                self.calls += 1
+                if self.calls == 1:
+                    return "【1】点击 [1]确定"  # 丢了 {{1}}
+                if self.calls == 2:
+                    return "【1】点击确定"  # 重试仍丢标记
+                return "【1】点击 [1]确定"
+
+        eng = NumberedEngine()
+        values = eng.translate_batch(["Click {{1}}OK."], "简体中文")
+        self.assertEqual(values[0], "点击 {{1}}确定")
+        self.assertNotIn("【1】", values[0])
+
 
 class GlossaryTests(unittest.TestCase):
     def test_load_and_exact(self):
@@ -285,6 +326,28 @@ class HhpTests(unittest.TestCase):
             self.assertIn("Full-text search=No", decoded)
             self.assertNotIn("[MERGE FILES]", decoded)
             self.assertNotIn("child1.chm", decoded)
+
+    def test_search_entry_keeps_original_default_topic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "index.html"), "w", encoding="utf-8") as f:
+                f.write("<html><title>t</title></html>")
+            with open(os.path.join(tmp, "search.html"), "w", encoding="utf-8") as f:
+                f.write("<html></html>")
+            hhc = os.path.join(tmp, "toc.hhc")
+            toc = (
+                "<html><body><UL>"
+                '<LI><OBJECT type="text/sitemap">'
+                '<param name="Name" value="Home">'
+                '<param name="Local" value="index.html"></OBJECT>'
+                "</UL></body></html>"
+            )
+            with open(hhc, "w", encoding="utf-8") as f:
+                f.write(toc)
+            self.assertTrue(chm_ops.add_search_to_toc(tmp))
+            hhp = chm_ops.generate_hhp(tmp, "测试帮助", "zh-CN")
+            decoded = self._decode(self._read(hhp))
+            self.assertIn("Default topic=index.html", decoded)
+            self.assertNotIn("Default topic=search.html", decoded)
 
     def test_generate_native_fulltext_and_merge(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -568,6 +631,55 @@ class TocInjectTests(unittest.TestCase):
             self.assertNotIn("½éÉÜ", decoded)
             self.assertIn("全文搜索", decoded)
             self.assertIn("search.html", decoded)
+
+
+class SettingsTests(unittest.TestCase):
+    def test_load_non_dict_json_falls_back(self):
+        from chm_translator import config as config_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            orig = config_mod.config_path
+            config_mod.config_path = lambda: path
+            try:
+                for content in ("[1]", '"text"', "{bad json", "null"):
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(content)
+                    s = Settings.load()
+                    self.assertEqual(s["engine"], "ollama")
+                    self.assertEqual(s["target_lang"], "zh-CN")
+            finally:
+                config_mod.config_path = orig
+
+
+class PipelineRunTests(unittest.TestCase):
+    def test_cache_closed_when_engine_init_fails(self):
+        from unittest import mock
+
+        from chm_translator.engines.base import TranslationError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            chm = os.path.join(tmp, "demo.chm")
+            with open(chm, "wb") as f:
+                f.write(b"x")
+            out = os.path.join(tmp, "out", "demo_zh-CN.chm")
+            pipe = Pipeline(Settings({"use_cache": True}), None, None, threading.Event())
+            with mock.patch.object(
+                chm_ops, "detect_extractor", return_value=("7z", "7z")
+            ), mock.patch.object(
+                chm_ops, "extract_chm", return_value=None
+            ), mock.patch.object(
+                pipeline_mod,
+                "cache_path",
+                return_value=os.path.join(tmp, "c.sqlite3"),
+            ), mock.patch.object(
+                pipeline_mod,
+                "create_engine",
+                side_effect=TranslationError("no key"),
+            ):
+                with self.assertRaises(TranslationError):
+                    pipe.run(chm, out)
+            self.assertIsNone(pipe.cache)
 
 
 class PipelineTranslateTests(unittest.TestCase):

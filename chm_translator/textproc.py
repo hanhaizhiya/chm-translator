@@ -100,11 +100,75 @@ def cjk_ratio(text):
     return cjk / len(letters)
 
 
+# 常见简繁异形字对照（两字一组：前=简体专用，后=繁体专用）。
+# 只收两体不共用的字形，避免把「皇后」「公里」等两体通用字误判为简体。
+_SIMP_TRAD_PAIRS = (
+    "这這 个個 们們 为為 与與 从從 会會 传傳 体體 国國 学學 说說 时時 来來 "
+    "对對 开開 关關 门門 问問 间間 见見 现現 实實 发發 发髮 经經 给給 还還 "
+    "进進 过過 东東 车車 书書 长長 应應 报報 页頁 题題 网網 线線 选選 项項 "
+    "译譯 语語 电電 计計 设設 备備 软軟 测測 试試 连連 无無 专專 业業 两兩 "
+    "严嚴 临臨 丽麗 举舉 义義 乐樂 习習 乡鄉 买買 乱亂 争爭 亏虧 亚亞 产產 "
+    "亲親 仅僅 仓倉 仪儀 价價 众眾 优優 伟偉 伤傷 伦倫 伪偽 侦偵 侧側 儿兒 "
+    "党黨 兰蘭 兴興 养養 兽獸 军軍 农農 决決 况況 冻凍 净淨 凉涼 减減 凤鳳 "
+    "凭憑 凯凱 击擊 则則 刚剛 创創 别別 剂劑 剑劍 剧劇 劝勸 办辦 务務 动動 "
+    "励勵 劲勁 劳勞 势勢 区區 医醫 华華 协協 单單 卖賣 卫衛 厂廠 历歷 历曆 "
+    "压壓 厌厭 县縣 参參 双雙 变變 叶葉 号號 叹嘆 吗嗎 听聽 启啟 吴吳 员員 "
+    "响響 哑啞 唤喚 喷噴 团團 园園 围圍 圆圓 图圖 圣聖 场場 坏壞 块塊 坚堅 "
+    "坛壇 坝壩 坟墳 执執 扩擴 扫掃 扬揚 扰擾 抚撫 抛拋 抢搶 护護 担擔 拟擬 "
+    "拥擁 拦攔 拨撥 择擇 挂掛 挚摯 挡擋 挣掙 挤擠 挥揮 捞撈 损損 捡撿 换換 "
+    "据據 掷擲 揽攬 搀攙 搁擱 搂摟 搅攪 携攜 摄攝 摆擺 摇搖 摊攤 敌敵 数數 "
+    "斋齋 斩斬 断斷 旧舊 旷曠 显顯 晋晉 晒曬 晓曉 晕暈 暂暫 术術 机機 杀殺 "
+    "杂雜 权權 条條 极極 构構 枢樞 枪槍 枫楓 标標 栈棧 栋棟 栏欄 树樹 样樣 "
+    "桥橋 档檔 桩樁 梦夢 检檢 楼樓 槛檻 横橫 樱櫻 橱櫥 欢歡 欧歐 歼殲 残殘 "
+    "殡殯 殴毆 毕畢 毙斃 气氣 汉漢 汤湯 沟溝 没沒 沥瀝 沦淪 沧滄 沪滬 泞濘 "
+    "泪淚 泸瀘 泻瀉 泼潑 泽澤 洁潔 洒灑 洼窪 浅淺 浆漿 浇澆 浊濁 济濟 浏瀏 "
+    "浑渾 浓濃 涛濤 涝澇 涟漣 涡渦 涣渙 涤滌 润潤 涧澗 涨漲 涩澀 渊淵 渍漬 "
+    "渐漸 渔漁 渗滲 温溫 湾灣 湿濕 溃潰 溅濺 滚滾 滞滯 满滿 滤濾 滥濫 滩灘 "
+    "潜潛 澜瀾 灭滅 灯燈 灵靈 灾災 灿燦 炉爐 点點 炼煉 炽熾 烁爍 烂爛 烛燭 "
+    "烦煩 烧燒 烫燙 热熱 焕煥 爱愛 爷爺 牵牽 牺犧 状狀 犹猶 狈狽 狭狹 狮獅 "
+    "狱獄 猎獵 猪豬 猫貓 献獻 环環 玺璽 琐瑣 琼瓊 瑶瑤 画畫 畅暢 畴疇 疗療 "
+    "疟瘧 疮瘡 疯瘋 痉痙 痒癢 痪瘓 装裝 瘫癱 瘾癮 皱皺 盏盞 盐鹽 监監 盖蓋 "
+    "盗盜 盘盤 睁睜 瞒瞞 矫矯 矶磯 矿礦 码碼 砖磚 砚硯 砺礪 础礎 硕碩 确確 "
+    "碍礙 礼禮 祷禱 祸禍 禅禪 离離 种種 积積 称稱 税稅 稳穩 穷窮 窃竊 窍竅 "
+    "窜竄 窝窩 窥窺 竖豎 竞競 笔筆 笼籠 筑築 筛篩 筝箏 筹籌 签簽 简簡 篮籃 "
+    "类類 粤粵 粪糞 粮糧 紧緊 纠糾 红紅 纤纖 约約 级級 纪紀 纬緯 纯純 纱紗 "
+    "纲綱 纳納 纵縱 纷紛 纸紙 纹紋 纺紡 纽紐 练練 组組 细細 织織 终終 绍紹 "
+    "绑綁 绒絨 结結 绕繞 绘繪 络絡 绝絕 绞絞 统統 绣繡 继繼 绩績 绪緒 续續 "
+    "绳繩 维維 绵綿 绷繃 绸綢 综綜 绿綠 缀綴 缅緬 缆纜 缎緞 缓緩 缔締 编編 "
+    "缘緣 缚縛 缝縫 缠纏 缩縮 缭繚 缮繕 缴繳 罗羅 罚罰 罢罷 羁羈 翘翹 耸聳 "
+    "耻恥 聂聶 聋聾 职職 联聯 聪聰 肃肅 肠腸 肤膚 肾腎 肿腫 胀脹 胁脅 胆膽 "
+    "胜勝 胶膠 脉脈 脏臟 脏髒 脐臍 脑腦 脓膿 脚腳 脱脫 脸臉 腊臘 腻膩 腾騰 "
+    "舆輿 舰艦 舱艙 艰艱 艳艷 艺藝 节節 芜蕪 芦蘆 苍蒼 苏蘇 苹蘋 茎莖 茧繭 "
+    "荐薦 荡蕩 荣榮 荤葷 药藥 莱萊 莲蓮 获獲 获穫 莹瑩 莺鶯 萝蘿 萤螢 营營 "
+    "萧蕭 萨薩 葱蔥 蒋蔣 蓝藍 蓟薊 蔷薔 请請 话話 词詞 谁誰 认認 识識 论論 "
+    "议議 记記 访訪 证證 诉訴 评評 误誤 调調 谈談 询詢 让讓 该該 读讀 写寫 "
+    "谢謝 课課 钟鐘 钟鍾 万萬"
+)
+_SIMP_ONLY = frozenset(p[0] for p in _SIMP_TRAD_PAIRS.split())
+_TRAD_ONLY = frozenset(p[1] for p in _SIMP_TRAD_PAIRS.split())
+
+
+def _script_hits(text):
+    """统计文本中简体专用字与繁体专用字的出现次数。"""
+    simp = sum(1 for ch in text if ch in _SIMP_ONLY)
+    trad = sum(1 for ch in text if ch in _TRAD_ONLY)
+    return simp, trad
+
+
 def looks_already_target(text, target_lang):
-    """若目标语言是中文且文本已是中文占比过半，则认为无需重复翻译（防重复翻译）。"""
-    if target_lang.startswith("zh"):
-        return cjk_ratio(text) >= 0.5
-    return False
+    """若文本已基本是目标语言，则跳过翻译（防重复翻译）。
+
+    中文区分简繁：目标为简体/繁体时，若原文以对方字形为主（如 zh-CN 目标
+    遇到繁体文言），仍应送去转换；只有同形或偏向目标字形时才跳过。
+    """
+    if not target_lang.startswith("zh"):
+        return False
+    if cjk_ratio(text) < 0.5:
+        return False
+    simp, trad = _script_hits(text)
+    if target_lang.lower() in ("zh-tw", "zh-hk", "zh-mo", "zh-hant"):
+        return simp <= trad
+    return trad <= simp
 
 
 def escape_text(text):
@@ -195,16 +259,29 @@ def tokenize(html):
             raw = html[j : k + 1]
             m = re.match(r"</?\s*([A-Za-z][A-Za-z0-9:_-]*)", raw)
             name = m.group(1).lower() if m else ""
+            is_close = bool(re.match(r"<\s*/", raw))
+            self_close = raw.rstrip().endswith("/>")
             tokens.append(
                 Token(
                     "tag",
                     raw,
                     name,
-                    is_close=bool(re.match(r"<\s*/", raw)),
-                    self_close=raw.rstrip().endswith("/>"),
+                    is_close=is_close,
+                    self_close=self_close,
                 )
             )
             i = k + 1
+            if not is_close and not self_close and name in PROTECTED_TAGS:
+                # 保护区内容（script/style/pre/textarea 等）是原始文本，不做标签扫描：
+                # 直接找对应的 </name> 闭合标签。否则内联脚本/代码里的 a<b、i<n
+                # 会被当成开标签并把后面的 </script> 一起吞掉，导致后续内容全部漏翻。
+                end_m = re.search(
+                    r"</\s*" + re.escape(name) + r"(?=[\s/>])", html[i:], re.I
+                )
+                end = i + end_m.start() if end_m else n
+                if end > i:
+                    tokens.append(Token("text", html[i:end]))
+                i = end
             continue
         # 孤立的 '<'（常见于未转义的小于号）
         tokens.append(Token("text", "<"))

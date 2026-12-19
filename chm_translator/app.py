@@ -8,6 +8,7 @@ tools / test / models / batch_done 等事件），由 _poll_events 定时取回�
 
 from __future__ import annotations
 
+import copy
 import os
 import queue
 import threading
@@ -416,14 +417,16 @@ class App(tk.Tk):
         self.engine_var = tk.StringVar(value="ollama")
         eng_modes = ttk.Frame(top)
         eng_modes.grid(row=6, column=0, sticky="w", pady=(8, 0))
-        ttk.Radiobutton(
+        self.engine_ollama_rb = ttk.Radiobutton(
             eng_modes, text="本地 Ollama", value="ollama", variable=self.engine_var,
             command=self._toggle_engine, style="Seg.Toolbutton",
-        ).pack(side="left")
-        ttk.Radiobutton(
+        )
+        self.engine_ollama_rb.pack(side="left")
+        self.engine_openai_rb = ttk.Radiobutton(
             eng_modes, text="在线 API（OpenAI 兼容）", value="openai", variable=self.engine_var,
             command=self._toggle_engine, style="Seg.Toolbutton",
-        ).pack(side="left", padx=(8, 0))
+        )
+        self.engine_openai_rb.pack(side="left", padx=(8, 0))
 
         # 本地/在线两套连接配置同处一行区域：grid_remove 只是隐藏而非销毁，
         # 切换引擎时无需重建控件，已有输入内容也能保留
@@ -436,13 +439,15 @@ class App(tk.Tk):
             row=0, column=0, sticky="w", padx=(0, 10)
         )
         # 输入框宽度与术语表输入框一致（width=56）；下拉框 width 计入箭头，取 54 得到同宽 412px
-        ttk.Entry(self.ollama_frame, textvariable=self.ollama_url_var, width=56).grid(
-            row=0, column=1, sticky="w"
+        self.ollama_url_entry = ttk.Entry(
+            self.ollama_frame, textvariable=self.ollama_url_var, width=56
         )
+        self.ollama_url_entry.grid(row=0, column=1, sticky="w")
         # 操作按钮列与术语表「浏览…」按钮列同起点同宽，右缘自然对齐
-        ttk.Button(self.ollama_frame, text="测试连接", command=self._test_engine).grid(
-            row=0, column=2, sticky="w", padx=(6, 0)
+        self.ollama_test_btn = ttk.Button(
+            self.ollama_frame, text="测试连接", command=self._test_engine
         )
+        self.ollama_test_btn.grid(row=0, column=2, sticky="w", padx=(6, 0))
         ttk.Label(self.ollama_frame, text="模型", style="Field.TLabel", width=11, anchor="w").grid(
             row=1, column=0, sticky="w", padx=(0, 10), pady=(6, 0)
         )
@@ -465,15 +470,17 @@ class App(tk.Tk):
         ttk.Label(self.openai_frame, text="接口地址", style="Field.TLabel", width=11, anchor="w").grid(
             row=0, column=0, sticky="w", padx=(0, 10)
         )
-        ttk.Entry(self.openai_frame, textvariable=self.openai_url_var, width=56).grid(
-            row=0, column=1, sticky="w"
+        self.openai_url_entry = ttk.Entry(
+            self.openai_frame, textvariable=self.openai_url_var, width=56
         )
+        self.openai_url_entry.grid(row=0, column=1, sticky="w")
         ttk.Label(self.openai_frame, text="API Key", style="Field.TLabel", width=11, anchor="w").grid(
             row=1, column=0, sticky="w", padx=(0, 10), pady=(6, 0)
         )
-        ttk.Entry(self.openai_frame, textvariable=self.openai_key_var, show="*", width=56).grid(
-            row=1, column=1, sticky="w", pady=(6, 0)
+        self.openai_key_entry = ttk.Entry(
+            self.openai_frame, textvariable=self.openai_key_var, show="*", width=56
         )
+        self.openai_key_entry.grid(row=1, column=1, sticky="w", pady=(6, 0))
         ttk.Label(self.openai_frame, text="模型", style="Field.TLabel", width=11, anchor="w").grid(
             row=2, column=0, sticky="w", padx=(0, 10), pady=(6, 0)
         )
@@ -482,9 +489,10 @@ class App(tk.Tk):
             width=54,
         )
         self.openai_model_combo.grid(row=2, column=1, sticky="w", pady=(6, 0))
-        ttk.Button(self.openai_frame, text="测试连接", command=self._test_engine).grid(
-            row=0, column=2, sticky="w", padx=(6, 0)
+        self.openai_test_btn = ttk.Button(
+            self.openai_frame, text="测试连接", command=self._test_engine
         )
+        self.openai_test_btn.grid(row=0, column=2, sticky="w", padx=(6, 0))
 
         # ---------- 高级选项 ----------
         adv_head = ttk.Frame(top)
@@ -497,53 +505,56 @@ class App(tk.Tk):
         ttk.Label(adv, text="术语表", style="Field.TLabel", width=11, anchor="w").grid(
             row=0, column=0, sticky="w", padx=(0, 10)
         )
-        ttk.Entry(adv, textvariable=self.glossary_var, width=56).grid(
-            row=0, column=1, sticky="w"
-        )
-        ttk.Button(adv, text="浏览…", command=self._browse_glossary).grid(row=0, column=2, padx=(6, 0))
+        self.glossary_entry = ttk.Entry(adv, textvariable=self.glossary_var, width=56)
+        self.glossary_entry.grid(row=0, column=1, sticky="w")
+        self.glossary_browse_btn = ttk.Button(adv, text="浏览…", command=self._browse_glossary)
+        self.glossary_browse_btn.grid(row=0, column=2, padx=(6, 0))
 
         opts = ttk.Frame(adv)
         opts.grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.use_cache_var = tk.BooleanVar()
         self.translate_attrs_var = tk.BooleanVar()
-        ttk.Checkbutton(
+        self.use_cache_chk = ttk.Checkbutton(
             opts, text="使用翻译缓存（重复翻译几乎零耗时）",
             variable=self.use_cache_var, style="Chip.Toolbutton",
-        ).pack(side="left")
-        ttk.Checkbutton(
+        )
+        self.use_cache_chk.pack(side="left")
+        self.translate_attrs_chk = ttk.Checkbutton(
             opts, text="翻译 alt / title 等提示属性",
             variable=self.translate_attrs_var, style="Chip.Toolbutton",
-        ).pack(side="left", padx=(8, 0))
+        )
+        self.translate_attrs_chk.pack(side="left", padx=(8, 0))
         ttk.Label(opts, text="每批字符数", style="Field.TLabel").pack(side="left", padx=(20, 8))
         self.batch_var = tk.StringVar()
-        ttk.Spinbox(opts, from_=500, to=4000, increment=100, textvariable=self.batch_var, width=6).pack(
-            side="left"
+        self.batch_spin = ttk.Spinbox(
+            opts, from_=500, to=4000, increment=100, textvariable=self.batch_var, width=6
         )
+        self.batch_spin.pack(side="left")
 
         ttk.Label(adv, text="CHM 编译器", style="Field.TLabel", width=11, anchor="w").grid(
             row=2, column=0, sticky="w", padx=(0, 10), pady=(8, 0)
         )
         self.compiler_var = tk.StringVar()
-        ttk.Entry(adv, textvariable=self.compiler_var, width=56).grid(
-            row=2, column=1, sticky="w", pady=(8, 0)
-        )
-        ttk.Button(adv, text="浏览…", command=self._browse_compiler).grid(
-            row=2, column=2, padx=(6, 0), pady=(8, 0)
-        )
+        self.compiler_entry = ttk.Entry(adv, textvariable=self.compiler_var, width=56)
+        self.compiler_entry.grid(row=2, column=1, sticky="w", pady=(8, 0))
+        self.compiler_browse_btn = ttk.Button(adv, text="浏览…", command=self._browse_compiler)
+        self.compiler_browse_btn.grid(row=2, column=2, padx=(6, 0), pady=(8, 0))
 
         search_row = ttk.Frame(adv)
         # 跨满三列并 sticky=ew：两个分段按钮 fill/expand 撑到列尾，右缘与「浏览…」按钮列对齐
         search_row.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 0))
         ttk.Label(search_row, text="搜索模式", style="Field.TLabel", width=11, anchor="w").pack(side="left")
         self.search_mode_var = tk.StringVar(value="embedded")
-        ttk.Radiobutton(
+        self.search_embedded_rb = ttk.Radiobutton(
             search_row, text="嵌入搜索页（纯前端，跨平台零依赖）",
             value="embedded", variable=self.search_mode_var, style="SegNarrow.Toolbutton",
-        ).pack(side="left", fill="x", expand=True)
-        ttk.Radiobutton(
+        )
+        self.search_embedded_rb.pack(side="left", fill="x", expand=True)
+        self.search_native_rb = ttk.Radiobutton(
             search_row, text="原生全文搜索（Windows，关联 CHM 可联合搜索）",
             value="native", variable=self.search_mode_var, style="SegNarrow.Toolbutton",
-        ).pack(side="left", fill="x", expand=True, padx=(8, 0))
+        )
+        self.search_native_rb.pack(side="left", fill="x", expand=True, padx=(8, 0))
 
         # ---------- 操作行与进度 ----------
         actions = ttk.Frame(top)
@@ -1033,11 +1044,17 @@ class App(tk.Tk):
         folder = os.path.dirname(self.last_output)
         if os.path.isdir(folder):
             if os.name == "nt":
-                os.startfile(folder)  # noqa: S606
+                try:
+                    os.startfile(folder)  # noqa: S606
+                except OSError as e:
+                    messagebox.showwarning("提示", f"无法打开输出目录：{folder}\n{e}")
             else:
                 import subprocess
 
-                subprocess.Popen(["xdg-open", folder])
+                try:
+                    subprocess.Popen(["xdg-open", folder])
+                except OSError as e:
+                    messagebox.showwarning("提示", f"无法启动 xdg-open，请手动打开：{folder}\n{e}")
 
     # ------------------------------------------------------------ 后台任务
 
@@ -1232,6 +1249,8 @@ class App(tk.Tk):
                 )
         if root:
             self.log(f"输出根目录：{root}")
+        # 启动时快照配置：worker 线程后续按这份配置跑，界面再改动也不会串到当前任务
+        settings_snapshot = copy.deepcopy(self.settings)
         threading.Thread(target=self._detect_tools, daemon=True).start()
 
         def work():
@@ -1243,7 +1262,7 @@ class App(tk.Tk):
                 try:
                     # 每本重建 Pipeline，把日志/进度回调与取消标志注入流水线
                     pipe = Pipeline(
-                        self.settings, self._post_log, self._post_progress, self.cancel
+                        settings_snapshot, self._post_log, self._post_progress, self.cancel
                     )
                     stem = os.path.splitext(os.path.basename(src))[0]
                     stats = pipe.run(
@@ -1373,13 +1392,39 @@ class App(tk.Tk):
         self._poll_id = self.after(100, self._poll_events)
 
     def _set_running(self, running):
-        """任务进行中的批量开关：禁用来源/设置类控件，只留「取消」可用。"""
+        """任务进行中的批量开关：禁用来源/设置类控件与配置测试入口，只留「取消」可用。
+
+        运行中禁改配置：worker 线程按启动时的设置快照执行；「测试连接」等入口
+        也会回写 settings，禁掉后界面状态与正在跑的任务保持一致。
+        """
         state = "disabled" if running else "normal"
-        self.start_btn.configure(state=state)
-        self.pick_btn.configure(state=state)
-        self.refresh_btn.configure(state=state)
-        self.mode_files_rb.configure(state=state)
-        self.mode_folder_rb.configure(state=state)
+        for widget in (
+            self.mode_files_rb,
+            self.mode_folder_rb,
+            self.pick_btn,
+            self.pick_list,
+            self.engine_ollama_rb,
+            self.engine_openai_rb,
+            self.ollama_url_entry,
+            self.ollama_test_btn,
+            self.ollama_model_combo,
+            self.refresh_btn,
+            self.openai_url_entry,
+            self.openai_key_entry,
+            self.openai_model_combo,
+            self.openai_test_btn,
+            self.glossary_entry,
+            self.glossary_browse_btn,
+            self.use_cache_chk,
+            self.translate_attrs_chk,
+            self.batch_spin,
+            self.compiler_entry,
+            self.compiler_browse_btn,
+            self.search_embedded_rb,
+            self.search_native_rb,
+            self.start_btn,
+        ):
+            widget.configure(state=state)
         self.cancel_btn.configure(state="normal" if running else "disabled")
         self.lang_combo.configure(state="disabled" if running else "readonly")
 

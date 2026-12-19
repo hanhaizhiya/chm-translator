@@ -379,13 +379,7 @@ class BaseEngine:
             parts = []
             for one in retry_texts:
                 try:
-                    raw1 = self._chat(system, one)
-                    single = strip_fences(raw1)
-                    parts.append(
-                        single
-                        if single and len(single) <= max(500, len(one) * 6)
-                        else None
-                    )
+                    parts.append(self._chat_single(system, one))
                 except TranslationError:
                     parts.append(None)
         for (i, _swapped, style), part in zip(swaps, parts):
@@ -400,14 +394,28 @@ class BaseEngine:
                 continue
             self._check_cancel()
             try:
-                single = strip_fences(self._chat(system, swapped))
+                single = self._chat_single(system, swapped)
             except TranslationError:
                 continue
-            if single and len(single) <= max(500, len(swapped) * 6):
+            if single:
                 cand = self._postprocess(unswap_placeholders(single, style))
                 if placeholder_ok(texts[i], cand):
                     values[i] = cand
         return values
+
+    def _chat_single(self, system, text):
+        """单段请求：仍按【1】编号协议发送，解析编号并剥离标记。
+
+        直接发裸文本时模型可能按系统提示补上「【1】」前缀，若原样采用会把
+        编号残留在译文里；统一走 build_user_prompt + parse_numbered 避免。
+        过长的回复（多半是解释/拒绝语）视为失败返回 None。
+        """
+        raw = self._chat(system, build_user_prompt([text]))
+        parts = parse_numbered(raw, 1)
+        single = parts[0] if parts[0] is not None else strip_fences(raw)
+        if single and len(single) <= max(500, len(text) * 6):
+            return single
+        return None
 
     def _chat(self, system, user):
         """子类实现：发起一次模型对话，返回模型输出的原始文本（不含编号解析）。"""

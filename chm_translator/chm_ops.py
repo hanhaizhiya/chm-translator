@@ -440,8 +440,9 @@ def _default_topic(dirpath, hhc, lower_map):
 
     优先级：
       1. 解析 .hhc 中所有 <param name="Local" value="...">，取第一个存在的文件；
+         自动注入的 search.html 入口跳过，避免默认打开页被改成搜索页；
       2. 常见默认名：index.htm / index.html / default.htm / main.htm；
-      3. 按相对路径排序的第一个 .htm/.html 文件。
+      3. 按相对路径排序的第一个 .htm/.html 文件（同样跳过 search.html）。
     lower_map 为小写相对路径 -> 实际大小写相对路径的映射，用于大小写不敏感匹配。
     """
     if hhc:
@@ -460,6 +461,8 @@ def _default_topic(dirpath, hhc, lower_map):
                     continue
                 value = (vm.group(1) if vm.group(1) is not None else vm.group(2) or "").strip()
                 value = value.replace("\\", "/").lstrip("/")
+                if value.lower().lstrip("./") == "search.html":
+                    continue  # 自动注入的搜索入口不应成为默认打开页
                 if value.lower() in lower_map:
                     return lower_map[value.lower()]
                 # 目录里 .htm/.html 常带 URL 查询串或大小写不一致，用文件名兜底匹配
@@ -473,6 +476,8 @@ def _default_topic(dirpath, hhc, lower_map):
         if name in lower_map:
             return lower_map[name]
     for rel in sorted(lower_map):
+        if rel.lower() == "search.html":
+            continue
         if rel.lower().endswith((".htm", ".html")):
             return lower_map[rel]
     return ""
