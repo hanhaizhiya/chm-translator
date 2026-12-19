@@ -327,8 +327,8 @@ class App(tk.Tk):
             sashrelief="flat", sashpad=0, bd=0,
             sashcursor="sb_v_double_arrow", opaqueresize=True,
         )
-        # 宽度由 _build_ui 末尾按术语表行宽度统一设定，sticky 用 nsw 只纵向拉伸、不横向撑满
-        self.paned.grid(row=0, column=0, sticky="nsw")
+        # 窗口初始宽度贴合内容；用户拉宽/最大化时内容随之横向伸展（自适应全屏）
+        self.paned.grid(row=0, column=0, sticky="nsew")
         top = ttk.Frame(self.paned)
         bottom = ttk.Frame(self.paned)
         # 日志区默认展开：启动时上下两个窗格都加入布局，由 _sync_paned_initial 分配高度；
@@ -600,11 +600,11 @@ class App(tk.Tk):
         self.log_text.tag_configure("dim", foreground=c["muted"])
 
         # ---------- 底部工具状态与日志区折叠箭头 ----------
-        # 分隔线与底部行也限制到内容右边界（与列表、日志同宽），右侧留白不画线
+        # 分隔线与底部行随窗口横向伸展（初始窗口宽度已贴合内容）
         footer_line = tk.Frame(root, height=1, bg=c["border"])
-        footer_line.grid(row=1, column=0, sticky="w", pady=(8, 0))
+        footer_line.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         footer = ttk.Frame(root)
-        footer.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        footer.grid(row=2, column=0, sticky="ew", pady=(6, 0))
         footer.columnconfigure(0, weight=1)
         self.tools_var = tk.StringVar(value="正在检测解包/编译工具……")
         self._tools_label = ttk.Label(footer, textvariable=self.tools_var, style="Footer.TLabel")
@@ -625,16 +625,13 @@ class App(tk.Tk):
             line = tk.Frame(top, height=1, bg=c["border"])
             line.grid(row=row, column=0, sticky="ew", pady=(11, 0))
 
-        # ---------- 统一内容右边界 ----------
-        # 以高级选项里术语表行（标签 + 输入框 + 浏览按钮）的总宽度为基准，把设置区、文件列表、
-        # 日志区与底部状态行都限制到同一宽度：右侧超出部分保持空白，而不是被控件拉伸占满。
+        # ---------- 统一内容基准宽度 ----------
+        # 以高级选项里术语表行（标签 + 输入框 + 浏览按钮）的总宽度为基准设定初始窗口宽度：
+        # 启动时右边界贴合内容；窗口被拉宽/最大化后各区域随窗口伸展（不锁死宽度）。
         self.update_idletasks()
         content_w = adv.winfo_reqwidth()
         self._content_w = content_w
-        self.paned.configure(width=content_w)
-        footer_line.configure(width=content_w)
         footer.configure(
-            width=content_w,
             height=max(self._tools_label.winfo_reqheight(), self.log_toggle.winfo_reqheight()),
         )
         footer.grid_propagate(False)
