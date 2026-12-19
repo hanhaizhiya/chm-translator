@@ -287,8 +287,8 @@ class App(tk.Tk):
         self._picked_folder = ""
         self._picked_found = []
         self._list_drag = None            # 文件列表高度拖拽状态（按下时记录起点）
-        self._log_visible = False        # 日志区默认折叠隐藏，由底部「运行日志」箭头展开
-        self._log_height = 160           # 日志展开时占用的窗格高度（折叠时记住手动拖出的高度）
+        self._log_visible = True         # 运行日志默认展开，点击底部箭头可收起
+        self._log_height = 120           # 日志默认展开高度（较小，给文件列表多留几行；可拖分隔条调高并记忆）
         self._fitting = False            # 列表自动填充/分隔条整理时的重入保护
 
         self._build_ui()
@@ -330,10 +330,10 @@ class App(tk.Tk):
         self.paned.grid(row=0, column=0, sticky="nsw")
         top = ttk.Frame(self.paned)
         bottom = ttk.Frame(self.paned)
-        # 日志区默认隐藏：启动时只把设置区放进 PanedWindow，设置区独占全部高度，
-        # 文件列表自动拉高填满；点击底部「运行日志」箭头时再把日志窗格加入/移出，
-        # 展开后由分隔条分配上下高度。
+        # 日志区默认展开：启动时上下两个窗格都加入布局，由 _sync_paned_initial 分配高度；
+        # 点击底部「▼ 运行日志」箭头可收起日志，让设置区独占高度、文件列表自动拉高。
         self.paned.add(top, stretch="never", minsize=100)
+        self.paned.add(bottom, minsize=90, stretch="always")
         self.paned.bind("<Configure>", self._on_paned_configure)
         top.columnconfigure(0, weight=1)
         bottom.columnconfigure(0, weight=1)
@@ -598,8 +598,8 @@ class App(tk.Tk):
         self.tools_var = tk.StringVar(value="正在检测解包/编译工具……")
         self._tools_label = ttk.Label(footer, textvariable=self.tools_var, style="Footer.TLabel")
         self._tools_label.grid(row=0, column=0, sticky="w")
-        # 日志隐藏时的小箭头：点击切换展开/折叠（▶ 折叠 / ▼ 展开）
-        self.log_toggle_var = tk.StringVar(value="▶ 运行日志")
+        # 日志区的小箭头：点击切换展开/折叠（▼ 展开 / ▶ 收起）
+        self.log_toggle_var = tk.StringVar(value="▼ 运行日志")
         self.log_toggle = tk.Label(
             footer, textvariable=self.log_toggle_var, bg=c["bg"], fg=c["muted"],
             font=(family, 8), cursor="hand2", padx=4,
@@ -738,13 +738,13 @@ class App(tk.Tk):
                 self.update_idletasks()
                 want = max(120, min(self._log_height, max(total - 6 - 280, 120)))
                 y = total - 6 - want
-                # 列表收缩给日志让位（至少保留 3 行，避免展开后列表只剩一条缝）
-                self._set_list_rows(self._rows_for_top_height(y, min_rows=3))
+                # 列表收缩给日志让位（至少保留 2 行，窄小窗口下也保证日志有可用高度）
+                self._set_list_rows(self._rows_for_top_height(y, min_rows=2))
                 self.update_idletasks()
                 top_req = self._top_pane.winfo_reqheight()
-                if y < top_req:
-                    y = top_req  # 窗口偏小时优先保证设置区完整，日志相应变矮
-                self._place_paned(y, min_top=top_req)
+                # 行数取整后设置区通常略低于目标位置：分隔条直接贴着设置区底部，
+                # 避免设置区与日志区之间留下一条空白带
+                self._place_paned(top_req, min_top=top_req)
             finally:
                 self._fitting = False
         else:
@@ -811,9 +811,11 @@ class App(tk.Tk):
                 y = limit
             top_req = self._top_pane.winfo_reqheight()
             if y < top_req:
-                self._set_list_rows(self._rows_for_top_height(y, min_rows=3))
+                self._set_list_rows(self._rows_for_top_height(y, min_rows=2))
                 self.update_idletasks()
                 top_req = self._top_pane.winfo_reqheight()
+                # 收缩列表行数后分隔条贴着设置区底部，避免顶部窗格内出现空白带
+                y = top_req
             if y < top_req:
                 y = top_req
             self._place_paned(y, min_top=top_req)
@@ -880,17 +882,28 @@ class App(tk.Tk):
             pass
 
     def _sync_paned_initial(self):
-        """首次显示后：日志默认折叠，把可用高度都分给文件列表。"""
+        """首次显示后：日志默认展开，按记忆高度分配上下窗格并调整列表行数。"""
         if not hasattr(self, "paned"):
             return
         self.update_idletasks()
-        if self._log_visible:
-            req = self._top_pane.winfo_reqheight()
-            self._place_paned(req, min_top=req)
-        else:
+        if not self._log_visible:
             # 日志折叠时列表自动填满高度，列表手柄无需出现（展开日志后才显示）
             self._list_grip.grid_remove()
             self._fit_list_collapsed()
+            return
+        total = self.paned.winfo_height()
+        if total <= 1:
+            req = self._top_pane.winfo_reqheight()
+            self._place_paned(req, min_top=req)
+            return
+        want = max(120, min(self._log_height, max(total - 6 - 280, 120)))
+        y = total - 6 - want
+        # 展开日志时列表至少保留 2 行，优先给默认日志高度留空间
+        self._set_list_rows(self._rows_for_top_height(y, min_rows=2))
+        self.update_idletasks()
+        req = self._top_pane.winfo_reqheight()
+        # 行数取整后设置区通常略低于目标位置：分隔条直接贴着设置区底部，避免留下空白带
+        self._place_paned(req, min_top=req)
 
     def _toggle_engine(self):
         """按当前单选值显示/隐藏两套引擎配置面板。
@@ -1389,10 +1402,16 @@ class App(tk.Tk):
         return ""
 
     def log(self, msg):
-        """向只读日志区追加一行；按内容着色，先解锁 Text 写入再锁回。"""
-        text = msg.rstrip() + "\n"
+        """向只读日志区追加一行；按内容着色，先解锁 Text 写入再锁回。
+
+        不在末尾追加换行：Text 末尾会因此多出一行空行，日志接近可视高度时
+        会把首行顶出半截；改为在已有内容后先插入分隔换行，再写入本条日志。
+        """
+        text = msg.rstrip()
         tag = self._log_tag(msg)
         self.log_text.configure(state="normal")
+        if self.log_text.index("end-1c") != "1.0":
+            self.log_text.insert("end", "\n")
         if tag:
             self.log_text.insert("end", text, tag)
         else:
