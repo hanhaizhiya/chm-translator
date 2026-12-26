@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
 build/
 
 # 运行配置与翻译缓存（首次运行自动生成；config.json 可能含 API Key，勿提交）
@@ -13,5 +14,8 @@ dist/
 release/
 
 # 本地样例文档与译文（第三方 CHM 及翻译输出）
+Documentation/
+Documentation_翻译输出/
 Help_chm/
 Help_chm_翻译输出/
+help.chm
